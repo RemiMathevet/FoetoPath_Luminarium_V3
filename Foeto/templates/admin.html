@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/admin.css">
 <link rel="stylesheet" href="/static/themes.css">
+<script src="/static/js/tri_dossiers.js?v=1"></script>
 </head>
 <body>
 <script>
@@ -44,7 +45,8 @@ fetch('/auth/api/me').then(r=>r.json()).then(u=>{
             <span style="font-size:11px;color:var(--text3);font-weight:400;margin-left:auto">Admin</span>
         </div>
         <div class="sidebar-search">
-            <input type="text" id="searchInput" placeholder="Rechercher (dossier, nom, ID)..." oninput="debouncedSearch()">
+            <input type="text" id="searchInput" placeholder="Rechercher (dossier, nom, ID, notes)..." oninput="debouncedSearch()">
+            <div id="triDossiers"></div><script>document.getElementById('triDossiers').innerHTML = triDossiersSelect('renderCaseList()');</script>
         </div>
     </div>
     <div class="sidebar-actions">
@@ -254,9 +256,9 @@ fetch('/auth/api/me').then(r=>r.json()).then(u=>{
 <script src="/static/foekinator.js"></script>
 <script src="/pwa/foet/hpo_mapping.js" defer></script>
 
-<script src="/static/js/admin_core.js?v=2.8.0"></script>
+<script src="/static/js/admin_core.js?v=2.8.1"></script>
 <script src="/static/js/slide_helpers.js?v=2.8.0"></script>
-<script src="/static/js/admin_render.js?v=2.8.0"></script>
+<script src="/static/js/admin_render.js?v=2.8.1"></script>
 <script src="/static/js/admin_radio.js?v=2.8.0"></script>
 <script src="/static/js/admin_foekinator.js?v=2.8.0"></script>
 <script src="/static/js/admin_lightbox.js?v=2.8.0"></script>

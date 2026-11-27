@@ -21,6 +21,7 @@ viewer_proxy_bp = Blueprint("viewer_proxy", __name__, url_prefix="/viewer")
 VIEWER_LOCAL = "http://127.0.0.1"
 TILE_TIMEOUT = 10
 DEFAULT_TIMEOUT = 15
+DICTEE_TIMEOUT = 95   # Whisper + Voxtral : 15-30 s par clip ; Cloudflare coupe à 100 s
 
 HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -38,7 +39,8 @@ def _proxy(subpath: str):
     if request.query_string:
         url += f"?{request.query_string.decode()}"
 
-    timeout = TILE_TIMEOUT if "/tile/" in subpath else DEFAULT_TIMEOUT
+    timeout = TILE_TIMEOUT if "/tile/" in subpath else \
+        DICTEE_TIMEOUT if subpath.endswith("voice-note") else DEFAULT_TIMEOUT
 
     try:
         resp = http_requests.request(

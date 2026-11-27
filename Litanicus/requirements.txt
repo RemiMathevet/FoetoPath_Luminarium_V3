@@ -1,0 +1,10 @@
+# Litanicus — son propre venv (Litanicus/.venv), à l'abri des mises à jour du venv commun.
+#   python3 -m venv Litanicus/.venv && Litanicus/.venv/bin/pip install -r Litanicus/requirements.txt
+# Versions éprouvées avec le viewer (venv commun, 2026-11-26).
+faster-whisper==1.2.1
+ctranslate2==4.7.1
+av==17.0.0
+onnxruntime==1.24.3
+tokenizers==0.22.2
+numpy==2.4.3
+Flask==3.1.3

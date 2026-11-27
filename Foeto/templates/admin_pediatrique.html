@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/admin.css">
 <link rel="stylesheet" href="/static/themes.css">
+<script src="/static/js/tri_dossiers.js?v=1"></script>
 </head>
 <body>
 <script>
@@ -38,7 +39,8 @@ fetch('/auth/api/me').then(r=>r.json()).then(u=>{
             <span style="font-size:11px;color:var(--text3);font-weight:400;margin-left:auto">Pédiatrique</span>
         </div>
         <div class="sidebar-search">
-            <input type="text" id="searchInput" placeholder="Rechercher..." oninput="debouncedSearch()">
+            <input type="text" id="searchInput" placeholder="Rechercher (dossier, nom, notes)..." oninput="debouncedSearch()">
+            <div id="triDossiers"></div><script>document.getElementById('triDossiers').innerHTML = triDossiersSelect('renderCaseList()');</script>
         </div>
     </div>
     <div class="sidebar-actions">
@@ -194,7 +196,7 @@ function renderCaseList() {
         el.innerHTML = '<div class="empty-state"><p>Aucun cas</p></div>';
         return;
     }
-    el.innerHTML = state.cases.map(c => `
+    el.innerHTML = trierDossiers(state.cases).map(c => `
         <div class="case-item ${state.currentCase?.id === c.id ? 'active' : ''}"
              onclick="selectCase(${c.id})">
             <div class="case-item-top">

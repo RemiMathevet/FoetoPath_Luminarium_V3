@@ -25,7 +25,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from flask import Flask, Response, abort, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file, send_from_directory
 from openslide import OpenSlide, OpenSlideError
 from openslide.deepzoom import DeepZoomGenerator
 from PIL import Image
@@ -745,11 +745,17 @@ def annotations_save():
         if slide_diagnosis:
             db.set_annotation_diagnoses(conn, slide_id, slide_diagnosis)
         db.save_annotations(conn, slide_id, tissue_type, features, mpp_x, mpp_y)
+        note = None
+        for feat in features:
+            p = feat.get("properties", {})
+            if p.get("dictee_id"):
+                note = _corriger_dictee(conn, int(p["dictee_id"]), (p.get("note") or "").strip()) or note
 
         return jsonify({
             "ok": True,
             "path": str(ann_path),
             "feature_count": len(geojson_features),
+            "note": note,
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -1279,101 +1285,361 @@ def slide_label_save():
     return jsonify({"ok": True, "labeled": len(organs) > 0})
 
 
+# ── Grilles de lecture micro (Hub_HTML/micro), à la place de la labellisation ──
+# La grille s'ouvre dans un cadre (?hote=1) et renvoie sa saisie à chaque clic : une lecture
+# par lame et par grille (slide_grilles). organ_status et diagnoses en sont déduits.
+GRILLES_DIR = Path(os.environ.get("GRILLES_DIR", "/home/mathevet/Bureau/Hub_HTML/micro"))
+# organe/tissu du viewer -> grilles (grille_<base>[_vN].html, la plus récente)
+GRILLES_ORGANES = {
+    "cordon": ["placenta_cordon"], "membranes": ["placenta_membranes"],
+    "parenchyme": ["placenta_parenchyme"], "marges": ["placenta_marges"],
+    "cerveau": ["cerveau_moelle"], "coeur": ["coeur"], "poumon": ["poumon"], "foie": ["foie"],
+    "rein": ["rein"], "digestif": ["digestif"], "peau": ["peau"], "genital": ["gonades"],
+    "muscle": ["muscle"], "oeil_oreille": ["oeil", "oreille"], "thymus": ["thymus"], "rate": ["rate"],
+    "surrenale": ["surrenales"], "thyroide": ["thyroide"], "pancreas": ["pancreas"],
+}
+
+
+def _grille_fichier(base):
+    """grille_<base>_vN.html au plus grand N, sinon grille_<base>.html (N = 1)."""
+    import re
+    vus = [(int(m.group(1) or 1), p.name) for p in GRILLES_DIR.glob(f"grille_{base}*.html")
+           if (m := re.fullmatch(rf"grille_{base}(?:_v(\d+))?\.html", p.name))]
+    return max(vus)[1] if vus else None
+
+
+def _assurer_lame(conn, slide_id, slide_path):
+    """La lame doit exister dans slides avant toute écriture à clé étrangère."""
+    if db.get_slide(conn, slide_id):
+        return
+    if slide_path and is_slide(slide_path):
+        db.upsert_slide(conn, slide_id, Path(slide_path).name, str(Path(slide_path).parent), "",
+                        get_slide_calibration(slide_path))
+    else:
+        db.upsert_slide(conn, slide_id, slide_id, "", "", {})
+
+
+@app.route("/api/grilles")
+def api_grilles():
+    out = {o: [{"base": b, "fichier": f} for b in bases if (f := _grille_fichier(b))]
+           for o, bases in GRILLES_ORGANES.items()}
+    return jsonify({"grilles": {o: l for o, l in out.items() if l}})
+
+
+@app.route("/grilles/<nom>")
+def grille_page(nom):
+    if not (nom.startswith("grille_") and nom.endswith(".html")):
+        abort(404)
+    return send_from_directory(GRILLES_DIR, nom)
+
+
+@app.route("/api/slide/grilles")
+def slide_grilles():
+    slide_id = request.args.get("slide_id", "")
+    if not slide_id:
+        return jsonify({"error": "slide_id requis"}), 400
+    return jsonify({"grilles": db.get_grilles(db.get_db(), slide_id)})
+
+
+@app.route("/api/slide/grille-save", methods=["POST"])
+def slide_grille_save():
+    d = request.get_json() or {}
+    slide_id, organe, saisie = d.get("slide_id", ""), d.get("organe", ""), d.get("saisie")
+    if not slide_id or organe not in GRILLES_ORGANES or not isinstance(saisie, dict) \
+            or not str(saisie.get("module", "")).startswith("grille_"):
+        return jsonify({"error": "slide_id, organe et saisie de grille requis"}), 400
+    conn = db.get_db()
+    _assurer_lame(conn, slide_id, d.get("slide_path", ""))
+    db.save_grille(conn, slide_id, organe, saisie)   # ne redérive que cet organe : les labels rapides des autres restent
+    return jsonify({"ok": True, "organs": db.get_organ_statuses(conn, slide_id),
+                    "diagnoses": db.get_diagnoses(conn, slide_id)})
+
+
+@app.route("/api/slide/grille-delete", methods=["POST"])
+def slide_grille_delete():
+    d = request.get_json() or {}
+    if not d.get("slide_id") or not d.get("organe"):
+        return jsonify({"error": "slide_id et organe requis"}), 400
+    conn = db.get_db()
+    db.delete_grilles_organe(conn, d["slide_id"], d["organe"])
+    return jsonify({"ok": True, "organs": db.get_organ_statuses(conn, d["slide_id"]),
+                    "diagnoses": db.get_diagnoses(conn, d["slide_id"])})
+
+
+@app.route("/api/slide/organ-status", methods=["POST"])
+def slide_organ_status():
+    """Labellisation rapide : « membranes, normales » en un clic. status null = organe retiré
+    (sa grille éventuelle reste ; elle se retire par le nom de l'organe)."""
+    d = request.get_json() or {}
+    slide_id, organ, status = d.get("slide_id", ""), d.get("organ", ""), d.get("status")
+    if not slide_id or not organ or status not in ("normal", "patho", None):
+        return jsonify({"error": "slide_id, organ et status (normal|patho|null) requis"}), 400
+    conn = db.get_db()
+    _assurer_lame(conn, slide_id, d.get("slide_path", ""))
+    if status:
+        db.upsert_organ_status(conn, slide_id, organ, status)
+    else:
+        conn.execute("DELETE FROM organ_status WHERE slide_id = ? AND organ = ?", (slide_id, organ))
+        conn.commit()
+    return jsonify({"ok": True, "organs": db.get_organ_statuses(conn, slide_id),
+                    "diagnoses": db.get_diagnoses(conn, slide_id)})
+
+
+@app.route("/api/case/terme")
+def api_case_terme():
+    """Terme (SA) du dossier pour pré-remplir les grilles : placenta.db, divers.db puis foetopath.db du hub,
+    en lecture seule. Dossier introuvable ou base absente : null, la grille reste vide."""
+    from slide_roots import _config
+    dossier = request.args.get("dossier", "")
+    base = Path(_config("hub_db_dir", "/media/SSDsamsung/FoetoPath/FoetoPath_CHUB"))
+    for fichier, sql in (
+            ("placenta.db", "SELECT terme_sa FROM placenta_cases WHERE numero_dossier = ?"),
+            ("divers.db", "SELECT terme_sa FROM divers_cases WHERE numero_dossier = ?"),
+            ("foetopath.db", "SELECT pe.term_week FROM hub_case hc JOIN bam_pregnancy_end pe "
+                             "ON pe.identity_id = hc.identity_id WHERE hc.hub_case_number = ?")):
+        try:
+            con = sqlite3.connect(f"file:{base / fichier}?mode=ro", uri=True)
+            try:
+                row = con.execute(sql, (dossier,)).fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+        if row and row[0]:
+            return jsonify({"terme_sa": row[0]})
+    return jsonify({"terme_sa": None})
+
+
+@app.route("/api/slide/note-save", methods=["POST"])
+def slide_note_save():
+    d = request.get_json() or {}
+    slide_id, note = d.get("slide_id", ""), (d.get("note") or "").strip()
+    if not slide_id:
+        return jsonify({"error": "slide_id requis"}), 400
+    conn = db.get_db()
+    _assurer_lame(conn, slide_id, d.get("slide_path", ""))
+    if note:
+        db.upsert_slide_note(conn, slide_id, note)
+    else:
+        db.delete_slide_note(conn, slide_id)
+    return jsonify({"ok": True})
+
+
 # ── Dictée vocale → note de la lame/photo ──────────────────────────────────
-# Deux écoutes indépendantes : Whisper (in-process, CPU) + Voxtral Mini (llama-server,
-# voxtral-mini.service, mode [TRANSCRIBE]). Accord = texte tel quel ; divergence = ⟨whisper / voxtral⟩.
-# Jamais de correction automatique : c'est Rémi qui tranche.
-# ponytail: un verrou global — les clips passent en file (~6 s Whisper + ~8 s Voxtral par clip de 4 s).
-_whisper = None
-_whisper_lock = threading.Lock()
-DICTEE_DIR = Path(os.environ.get("DICTEE_DIR", "/media/SSDsamsung/db/dictees"))
-VOXTRAL_URL = os.environ.get("VOXTRAL_URL", "http://127.0.0.1:8082")
-
-
-def _voxtral_transcrire(pcm):
-    """Transcription Voxtral (mode natif [TRANSCRIBE]) ; None si le service ne répond pas."""
-    import base64, urllib.request, wave
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
-        w.writeframes((pcm * 32767).astype(np.int16).tobytes())
-    body = {"prompt": {"prompt_string": "[INST]<__media__>[/INST]lang:fr[TRANSCRIBE]",   # marqueur fixé par LLAMA_MEDIA_MARKER
-                       "multimodal_data": [base64.b64encode(buf.getvalue()).decode()]},
-            "temperature": 0}
-    try:
-        req = urllib.request.Request(f"{VOXTRAL_URL}/completion", json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
-        return json.load(urllib.request.urlopen(req, timeout=60))["content"].strip().strip('"').strip()
-    except Exception as e:
-        print(f"[dictee] Voxtral indisponible : {e}", flush=True)
-        return None
-
-
-def _fusion_ecoutes(w, v):
-    """Texte Whisper ; les passages où Voxtral entend autre chose deviennent ⟨whisper / voxtral⟩.
-    Casse et ponctuation ignorées pour la comparaison."""
-    import difflib, re
-    if not v:
-        return w
-    wt, vt = w.split(), v.split()
-    cle = lambda t: re.sub(r"[^\w'-]", "", t.lower())
-    sm = difflib.SequenceMatcher(None, [cle(t) for t in wt], [cle(t) for t in vt], autojunk=False)
-    ops = []   # un seul mot commun entre deux divergences (« Par en chyme ») : un seul bloc
-    for op in sm.get_opcodes():
-        if ops and op[0] != "equal" and len(ops) >= 2 and ops[-1][0] == "equal" \
-                and ops[-1][2] - ops[-1][1] == 1 and ops[-2][0] != "equal":
-            ops.pop(); prev = ops.pop()
-            op = ("replace", prev[1], op[2], prev[3], op[4])
-        ops.append(op)
-    out = []
-    for op, i1, i2, j1, j2 in ops:
-        if op == "equal":
-            out += wt[i1:i2]
-        else:
-            out.append(f"⟨{' '.join(wt[i1:i2]) or '∅'} / {' '.join(vt[j1:j2]) or '∅'}⟩")
-    return " ".join(out)
+# Les deux écoutes (Whisper puis Qwen3-Omni, fusion ⟨whisper / omni⟩ départagée par les CR) vivent dans le
+# service de dictée Litanicus (Litanicus/app.py, 127.0.0.1:5092), commun au viewer, à la PWA et aux imports Monolithe.
+# Le viewer ne garde que le sens : note de la lame, label (vue d'ensemble) ou annotation audio (zone).
+# Whisper d'abord : la ligne part dans la note dès sa transcription (~6 s) ; Omni pose ensuite ses ⟨⟩
+# dans la note et l'annotation, et le viewer relit la ligne par /api/dictee.
+from slide_roots import _config as _cfg   # noqa: E402
+DICTEE_URL = _cfg("dictee_url", "http://127.0.0.1:5092")
+_omni_file = ThreadPoolExecutor(max_workers=1, thread_name_prefix="omni")
+_omni_attente = set()   # dictées dont la 2e écoute n'est pas finie (vide après un redémarrage : rien à attendre)
 
 
 @app.route("/api/slide/voice-note", methods=["POST"])
 def slide_voice_note():
-    global _whisper
+    import requests
     slide_id = request.form.get("slide_id", "")
     slide_path = request.form.get("slide_path", "")
     audio = request.files.get("audio")
     if not slide_id or audio is None:
         return jsonify({"error": "slide_id et audio requis"}), 400
-    from faster_whisper import WhisperModel, decode_audio
-    raw = audio.read()
-    with _whisper_lock:
-        if _whisper is None:
-            _whisper = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=16)
-        pcm = decode_audio(io.BytesIO(raw))
-        segs, _ = _whisper.transcribe(pcm, language="fr",
-                                      beam_size=1, vad_filter=True)  # ponytail: sans amorce ; la donner aux termes que Whisper rate réellement
-        text = " ".join(s.text.strip() for s in segs).strip()
-        voxtral = _voxtral_transcrire(pcm) if text else None
+    try:
+        clip = requests.post(f"{DICTEE_URL}/clip", timeout=90,
+                             data={"source": "lumi", "ref": slide_id, "module": "lame", "attendre": "whisper"},
+                             files={"audio": ("clip.webm", audio.read(), audio.mimetype)})
+        clip.raise_for_status()
+        clip = clip.json()
+    except requests.RequestException as e:
+        return jsonify({"error": f"service de dictée indisponible : {e}"}), 503
+    text = (clip.get("texte_whisper") or "").strip()
     if not text:
         return jsonify({"text": "", "note": None})
     conn = db.get_db()
-    if slide_path and is_slide(slide_path):
-        db.upsert_slide(conn, slide_id, Path(slide_path).name,
-                        str(Path(slide_path).parent), "", get_slide_calibration(slide_path))
-    elif not db.get_slide(conn, slide_id):
-        db.upsert_slide(conn, slide_id, slide_id, "", "", {})
+    _assurer_lame(conn, slide_id, slide_path)
     now = datetime.now()
-    ligne = f"[{now.strftime('%H:%M')}] {_fusion_ecoutes(text, voxtral)}"
+    ligne = f"[{now.strftime('%H:%M')}] {text}"
     old = db.get_slide_note(conn, slide_id)
     note = (old + "\n" if old else "") + ligne
     db.upsert_slide_note(conn, slide_id, note)
-    # Clip gardé pour la correction de nuit (audio + brouillon Whisper)
-    d = DICTEE_DIR / slide_id
-    d.mkdir(parents=True, exist_ok=True)
-    clip = d / f"{now.strftime('%Y%m%d_%H%M%S_%f')}.webm"
-    clip.write_bytes(raw)
-    conn.execute("INSERT INTO dictees (slide_id, created_at, audio_path, texte_whisper, texte_voxtral, note_ligne) "
-                 "VALUES (?,?,?,?,?,?)", (slide_id, now.isoformat(), str(clip), text, voxtral, ligne))
+    cur = conn.execute("INSERT INTO dictees (slide_id, created_at, audio_path, texte_whisper, note_ligne) "
+                       "VALUES (?,?,?,?,?)", (slide_id, now.isoformat(), clip["audio_path"], text, ligne))
     conn.commit()
-    return jsonify({"text": ligne.split("] ", 1)[1], "note": note, "voxtral": voxtral is not None})
+    dictee_id = cur.lastrowid
+    zone = json.loads(request.form.get("zone") or "null")
+    ann = label = None
+    if zone and slide_path and is_slide(slide_path):
+        if _zone_lame_entiere(zone, slide_path):   # vue d'ensemble : la dictée vaut pour la lame, pas pour une zone
+            label = _label_dicte(conn, slide_id, text)
+        else:
+            ann = _annotation_audio(conn, slide_path, slide_id, zone, dictee_id, text, now)
+    _omni_attente.add(dictee_id)
+    _omni_file.submit(_seconde_ecoute, dictee_id, clip["id"])
+    return jsonify({"text": text, "note": note, "dictee_id": dictee_id, "annotation": ann, "label": label,
+                    "organs": db.get_organ_statuses(conn, slide_id), "diagnoses": db.get_diagnoses(conn, slide_id)})
+
+
+@app.route("/api/dictee/reveil", methods=["POST"])
+def api_dictee_reveil():
+    """Une lame s'ouvre : le service de dictée réveille Omni (~19 s au réveil, veille 45 min).
+    service = false si Litanicus ne répond pas : le viewer cache alors la dictée (bouton et touche V)."""
+    import requests
+    try:
+        return jsonify(requests.post(f"{DICTEE_URL}/reveil", timeout=5).json())
+    except (requests.RequestException, ValueError) as e:
+        return jsonify({"reveil": False, "service": False, "error": str(e)})
+
+
+@app.route("/api/dictee")
+def api_dictee():
+    """État d'une dictée pour le viewer : 2e écoute finie ? ligne actuelle et note de la lame."""
+    did = request.args.get("id", type=int)
+    conn = db.get_db()
+    row = conn.execute("SELECT slide_id, note_ligne, texte_omni FROM dictees WHERE id=?", (did,)).fetchone()
+    if not row:
+        return jsonify({"error": "dictée inconnue"}), 404
+    return jsonify({"fini": did not in _omni_attente, "texte": row["note_ligne"].partition("] ")[2],
+                    "omni": row["texte_omni"] is not None, "note": db.get_slide_note(conn, row["slide_id"])})
+
+
+def _seconde_ecoute(dictee_id, clip_id):
+    """Attend la 2e écoute au service ; si Rémi n'a pas déjà corrigé, la fusion remplace la ligne."""
+    import requests
+    try:
+        clip = requests.get(f"{DICTEE_URL}/clip/{clip_id}", params={"attendre": "fini", "delai": 600},
+                            timeout=620).json()
+        o = clip.get("texte_omni")
+        if not o:
+            return
+        conn = db.get_db()
+        conn.execute("UPDATE dictees SET texte_omni=? WHERE id=?", (o, dictee_id))
+        conn.commit()
+        row = conn.execute("SELECT texte_whisper, texte_corrige FROM dictees WHERE id=?", (dictee_id,)).fetchone()
+        fus = clip["fusion"]   # ⟨⟩ déjà départagés par les CR
+        if row["texte_corrige"] is None and fus != row["texte_whisper"]:
+            _remplacer_ligne(conn, dictee_id, fus)
+    except Exception as e:
+        print(f"[dictee] 2e écoute {dictee_id} : {e}", flush=True)
+    finally:
+        _omni_attente.discard(dictee_id)
+
+
+def _zone_lame_entiere(zone, slide_path):
+    """La fenêtre affichée déborde la lame de tous côtés (à 1 % près) : vue d'ensemble."""
+    w, h = get_slide(slide_path).dimensions
+    xs, ys = [p[0] for p in zone], [p[1] for p in zone]
+    return min(xs) <= 0.01 * w and min(ys) <= 0.01 * h and max(xs) >= 0.99 * w and max(ys) >= 0.99 * h
+
+
+def _norm(t):
+    import unicodedata
+    t = t.lower().replace("œ", "oe").replace("æ", "ae")
+    return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
+
+
+@lru_cache(maxsize=1)
+def _organes_dictables():
+    """[(motif, organe)] : nom et libellé des tissus/organes de foeto_structures, plus les organes à grille."""
+    import re
+    formes = {o: {o} for o in GRILLES_ORGANES}
+    if os.path.exists(FOETO_DB):
+        fc = sqlite3.connect(f"file:{FOETO_DB}?mode=ro", uri=True)
+        # rétention et multi-organe sont rangés en « organe » mais n'en sont pas : « pas de rétention » ≠ un label
+        for name, label in fc.execute("SELECT name, label_fr FROM foeto_structures WHERE type IN ('organe', 'tissu') "
+                                      "AND name NOT IN ('retention', 'multi_organe')"):
+            formes.setdefault(name, {name}).update(x.strip() for x in (label or "").split("/") if x.strip())
+        fc.close()
+    return [(re.compile(rf"\b{re.escape(_norm(f).rstrip('sx'))}[sx]?\b"), o)
+            for o, fs in formes.items() for f in fs if len(f) > 2]
+
+
+_NORMAL = r"\b(normal|normaux|normales?|sans particularites?|ras)\b"
+_PATHO = r"\b(patho|pathologiques?|anormal|anormaux|anormales?)\b"
+
+
+def _label_dicte(conn, slide_id, texte):
+    """« Membranes normales », « cordon pathologique » : organes nommés + un seul verdict → organ_status.
+    Verdict absent ou contradictoire : rien (la ligne reste dans la note). Renvoie [{organ, status}]."""
+    import re
+    t = _norm(texte)
+    n, p = bool(re.search(_NORMAL, t)), bool(re.search(_PATHO, t))
+    if n == p:
+        return []
+    status = "patho" if p else "normal"
+    organes = sorted({o for motif, o in _organes_dictables() if motif.search(t)})
+    for o in organes:
+        db.upsert_organ_status(conn, slide_id, o, status)
+    return [{"organ": o, "status": status} for o in organes]
+
+
+def _annotation_audio(conn, slide_path, slide_id, zone, dictee_id, texte, now):
+    """Zone affichée au moment de la dictée (4 coins, pixels niveau 0) ajoutée aux annotations de la lame :
+    GeoJSON + table annotations, comme annotations_save. Le viewer l'ajoute aussi à sa liste si la lame
+    est encore ouverte, sinon il la relira au chargement. La note éditée = transcription corrigée."""
+    props = {"id": f"audio_{dictee_id}", "label": "Annotation audio", "note": texte, "color": "#9b59b6",
+             "class_id": "", "ann_class": "audio", "level": 1, "level_name": "Région (faible G)",
+             "created": now.isoformat(), "dictee_id": dictee_id}
+    path = get_annotation_path("", slide_path)
+    geo = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {
+        "type": "FeatureCollection",
+        "metadata": {"slide_name": Path(slide_path).name, "slide_path": slide_path,
+                     "generator": "FoetoPath Slide Viewer", **get_slide_calibration(slide_path)},
+        "features": []}
+    props["tissue_type"] = geo["metadata"].get("tissue_type", "")
+    geo["features"].append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [zone]},
+                            "properties": props})
+    geo["metadata"]["saved_at"] = datetime.now(timezone.utc).isoformat()
+    path.write_text(json.dumps(geo, indent=2, ensure_ascii=False), encoding="utf-8")
+    conn.execute("INSERT OR REPLACE INTO annotations (ann_id, slide_id, tissue_type, ann_class, label, color, "
+                 "geometry_json, num_points, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (props["id"], slide_id, props["tissue_type"], "audio", props["label"], props["color"],
+                  json.dumps(zone), len(zone), props["created"]))
+    conn.commit()
+    return props | {"points_px": zone}
+
+
+def _remplacer_ligne(conn, dictee_id, texte):
+    """Nouveau texte d'une dictée : sa ligne dans la note de la lame (si elle y est encore telle quelle) et
+    la note de son annotation audio (si personne ne l'a éditée). Renvoie la note de la lame."""
+    row = conn.execute("SELECT slide_id, note_ligne FROM dictees WHERE id=?", (dictee_id,)).fetchone()
+    slide_id, ligne = row["slide_id"], row["note_ligne"]
+    heure, _, ancien = ligne.partition("] ")
+    nouvelle = f"{heure}] {texte}"
+    note = db.get_slide_note(conn, slide_id) or ""
+    if ligne in note:
+        note = note.replace(ligne, nouvelle, 1)
+        db.upsert_slide_note(conn, slide_id, note)
+    conn.execute("UPDATE dictees SET note_ligne=? WHERE id=?", (nouvelle, dictee_id))
+    conn.commit()
+    lame = db.get_slide(conn, slide_id)
+    # ponytail: écriture du GeoJSON sans verrou ; un annotations/save simultané peut gagner (il relira la note
+    # depuis le viewer, qui a reçu la nouvelle ligne par /api/dictee)
+    path = get_annotation_path("", str(Path(lame["folder"]) / lame["filename"])) if lame and lame["folder"] else None
+    if path and path.is_file():
+        geo = json.loads(path.read_text(encoding="utf-8"))
+        for f in geo["features"]:
+            p = f["properties"]
+            if p.get("dictee_id") == dictee_id and p.get("note") == ancien:
+                p["note"] = texte
+                path.write_text(json.dumps(geo, indent=2, ensure_ascii=False), encoding="utf-8")
+                break
+    return note
+
+
+def _corriger_dictee(conn, dictee_id, texte):
+    """Note d'une annotation audio éditée : texte corrigé de la dictée, et même ligne remplacée dans la
+    note de la lame. Renvoie la nouvelle note de la lame, ou None si rien n'a changé."""
+    row = conn.execute("SELECT note_ligne, texte_whisper, texte_corrige FROM dictees WHERE id=?", (dictee_id,)).fetchone()
+    if not row or not texte or texte == row["note_ligne"].partition("] ")[2]:
+        return None
+    if texte == row["texte_whisper"] and row["texte_corrige"] is None:
+        return None   # copie du viewer d'avant la 2e écoute, pas une correction
+    note = _remplacer_ligne(conn, dictee_id, texte)
+    conn.execute("UPDATE dictees SET texte_corrige=?, corrige_par='annotation', corrige_at=? WHERE id=?",
+                 (texte, datetime.now().isoformat(), dictee_id))
+    conn.commit()
+    return note
 
 
 @lru_cache(maxsize=1)
@@ -1416,6 +1682,24 @@ def api_case_index():
         out[sid] = {"organs": db.get_organ_statuses(conn, sid),
                     "labels": labels, "annotations": anns}
     return jsonify({"slides": out})
+
+
+# Signalements du cas, posés à la lecture ; le hub les affiche (services/lumi.py).
+SIGNALEMENTS = {"macro_refaite_fixee"}
+
+
+@app.route("/api/case/signalements", methods=["GET", "POST"])
+def api_case_signalements():
+    d = (request.get_json(silent=True) or {}) if request.method == "POST" else request.args
+    cas = Path(str(d.get("folder") or "")).name
+    if not cas:
+        return jsonify({"error": "folder requis"}), 400
+    conn = db.get_db()
+    if request.method == "POST":
+        if d.get("cle") not in SIGNALEMENTS or not isinstance(d.get("actif"), bool):
+            return jsonify({"error": "cle et actif requis"}), 400
+        db.set_signalement(conn, cas, d["cle"], d["actif"])
+    return jsonify({"signalements": db.get_signalements(conn, cas)})
 
 
 @app.route("/api/slides/label-summary")

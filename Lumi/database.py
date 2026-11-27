@@ -122,6 +122,28 @@ CREATE TABLE IF NOT EXISTS slide_notes (
     updated_at  TEXT NOT NULL
 );
 
+-- ── Lecture par grilles (Hub_HTML/micro), une par lame et par grille ────
+-- saisie = le JSON collecter() de la grille, tel quel. organ_status et diagnoses
+-- en sont déduits (deriver_grilles) : l'aval ne change pas.
+CREATE TABLE IF NOT EXISTS slide_grilles (
+    slide_id    TEXT NOT NULL REFERENCES slides(slide_id) ON DELETE CASCADE,
+    module      TEXT NOT NULL,          -- grille_<organe> (MODULE de la grille)
+    organe      TEXT NOT NULL,          -- organe/tissu du viewer (organ_status.organ)
+    version     TEXT,
+    operateur   TEXT,
+    saisie      TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (slide_id, module)
+);
+
+-- ── Signalements posés à la lecture d'un cas (macro refaite fixée…) ─────
+CREATE TABLE IF NOT EXISTS cas_signalements (
+    cas         TEXT NOT NULL,          -- nom du dossier de lames
+    cle         TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (cas, cle)
+);
+
 -- ── Dictées vocales (clip gardé pour la passe de correction de nuit) ───
 CREATE TABLE IF NOT EXISTS dictees (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,6 +186,7 @@ _MIGRATIONS = [
     ("embeddings", "mpp_target", "REAL"),
     ("annotations", "sp_key", "TEXT"),
     ("dictees", "texte_voxtral", "TEXT"),   # 2e écoute indépendante (NULL si Voxtral indisponible)
+    ("dictees", "texte_omni", "TEXT"),      # 2e écoute depuis le 2026-11-10 (Qwen3-Omni, CPU) ; NULL si indisponible
 ]
 
 
@@ -187,6 +210,19 @@ def get_db(root: str | None = None) -> sqlite3.Connection:
         _migrate(conn)
         _connections[db_path] = conn
     return _connections[db_path]
+
+
+def get_signalements(conn, cas):
+    return [r["cle"] for r in conn.execute("SELECT cle FROM cas_signalements WHERE cas = ? ORDER BY cle", (cas,))]
+
+
+def set_signalement(conn, cas, cle, actif):
+    if actif:
+        conn.execute("INSERT OR IGNORE INTO cas_signalements (cas, cle, updated_at) VALUES (?, ?, ?)",
+                     (cas, cle, _now()))
+    else:
+        conn.execute("DELETE FROM cas_signalements WHERE cas = ? AND cle = ?", (cas, cle))
+    conn.commit()
 
 
 def upsert_slide(conn, slide_id, filename, folder, tissue_type, calibration=None):
@@ -411,6 +447,74 @@ def delete_slide_note(conn, slide_id):
 def get_slide_note(conn, slide_id):
     row = conn.execute("SELECT note FROM slide_notes WHERE slide_id = ?", (slide_id,)).fetchone()
     return row["note"] if row else ""
+
+
+# ── Lecture par grilles ─────────────────────────────────────────────────
+
+def get_grilles(conn, slide_id):
+    rows = conn.execute("SELECT module, organe, saisie FROM slide_grilles WHERE slide_id = ? ORDER BY module",
+                        (slide_id,)).fetchall()
+    return [{"module": r["module"], "organe": r["organe"], "saisie": json.loads(r["saisie"])} for r in rows]
+
+
+def _codes_grille(saisie):
+    """Codes FOETO présents : signes présents (codes) + variantes, rétention, stade, mesure (codes_lecture)."""
+    return {c["foeto"] for c in (saisie.get("codes") or []) + (saisie.get("codes_lecture") or []) if c.get("foeto")}
+
+
+def _patho_grille(saisie):
+    return any(v in ("present", "anormal") for v in ((saisie.get("grille") or {}).get("signes") or {}).values())
+
+
+def _codes_grilles(conn, slide_id):
+    return set().union(*[_codes_grille(g["saisie"]) for g in get_grilles(conn, slide_id)])
+
+
+def deriver_grilles(conn, slide_id, codes_avant, organes_retires=(), seul=None):
+    """organ_status et diagnoses suivent les grilles de la lame : un organe par grille, « patho »
+    dès qu'un signe est présent ; les codes FOETO présents. Seuls les codes que les grilles
+    portaient et ne portent plus sont retirés : la labellisation antérieure reste.
+    seul = l'organe dont la grille vient d'être saisie : le statut des autres (label rapide) n'est pas touché."""
+    grilles = get_grilles(conn, slide_id)
+    patho, codes = {}, set()
+    for g in grilles:
+        patho[g["organe"]] = patho.get(g["organe"], False) or _patho_grille(g["saisie"])
+        codes |= _codes_grille(g["saisie"])
+    for o in organes_retires:
+        if o not in patho:
+            conn.execute("DELETE FROM organ_status WHERE slide_id = ? AND organ = ?", (slide_id, o))
+    now = _now()
+    for o, p in patho.items():
+        if seul and o != seul:
+            continue
+        conn.execute("""INSERT INTO organ_status (slide_id, organ, status, created_at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(slide_id, organ) DO UPDATE SET status=excluded.status, created_at=excluded.created_at""",
+                     (slide_id, o, "patho" if p else "normal", now))
+    for c in codes_avant - codes:
+        conn.execute("DELETE FROM diagnoses WHERE slide_id = ? AND diagnosis = ?", (slide_id, c))
+    for c in codes:
+        conn.execute("INSERT OR IGNORE INTO diagnoses (slide_id, diagnosis, created_at) VALUES (?, ?, ?)",
+                     (slide_id, c, now))
+    conn.commit()
+
+
+def save_grille(conn, slide_id, organe, saisie):
+    avant = _codes_grilles(conn, slide_id)
+    conn.execute("""
+        INSERT INTO slide_grilles (slide_id, module, organe, version, operateur, saisie, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(slide_id, module) DO UPDATE SET organe=excluded.organe, version=excluded.version,
+            operateur=excluded.operateur, saisie=excluded.saisie, updated_at=excluded.updated_at
+    """, (slide_id, saisie["module"], organe, saisie.get("module_version"), saisie.get("operateur"),
+          json.dumps(saisie, ensure_ascii=False), _now()))
+    deriver_grilles(conn, slide_id, avant, seul=organe)
+
+
+def delete_grilles_organe(conn, slide_id, organe):
+    """Organe décoché : ses grilles et son organ_status partent, ses codes aussi."""
+    avant = _codes_grilles(conn, slide_id)
+    conn.execute("DELETE FROM slide_grilles WHERE slide_id = ? AND organe = ?", (slide_id, organe))
+    deriver_grilles(conn, slide_id, avant, organes_retires=(organe,))
 
 
 def get_label_summary(conn, folder):

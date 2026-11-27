@@ -602,6 +602,7 @@ body {
 }
 </style>
 <link rel="stylesheet" href="/static/themes.css">
+<script src="/static/js/tri_dossiers.js?v=1"></script>
 </head>
 <body>
 <script>
@@ -639,7 +640,8 @@ fetch('/auth/api/me').then(r=>r.json()).then(u=>{
   <div class="sidebar">
     <div class="sidebar-header">
       <h3>Dossiers Placenta</h3>
-      <input type="text" class="search-input" id="search" placeholder="Rechercher..." oninput="loadCases()">
+      <input type="text" class="search-input" id="search" placeholder="Rechercher (dossier, labels, notes)..." oninput="loadCases()">
+      <div id="triDossiers"></div><script>document.getElementById('triDossiers').innerHTML = triDossiersSelect('renderCaseList(_allCases)');</script>
     </div>
     <div class="sidebar-filters" id="sidebar-filters">
       <button class="filter-chip active" data-filter="" onclick="setFilter(this)">Tous</button>
@@ -800,7 +802,7 @@ async function loadCases() {
 }
 
 function renderCaseList(cases) {
-  const filtered = _applyFilter(cases);
+  const filtered = trierDossiers(_applyFilter(cases));
   const list = document.getElementById('case-list');
   document.getElementById('case-count').textContent = `${filtered.length}/${cases.length} dossier(s)`;
   if (!filtered.length) {
@@ -1294,7 +1296,8 @@ async function renderMicroPanel(c) {
   const stats = lumi?.stats || {};
   const viewerUrl = lumi?.viewer_url || _viewerUrl || '';
 
-  let html = '';
+  let html = lumi?.macro_refaite_fixee
+    ? '<div class="card" style="border-left:3px solid var(--warning);padding:10px 14px;margin-bottom:12px;"><strong>Macroscopie refaite sur pièce fixée</strong> (signalé dans le viewer)</div>' : '';
 
   if (!lumi?.available) {
     html += `<div style="padding:20px;color:var(--muted);font-size:13px;">Aucune lame correspondant à <strong>${escHtml(c.numero_dossier)}</strong> dans Luminarium.</div>`;
@@ -1457,7 +1460,25 @@ function renderModulesPanel() {
     html = '<div style="padding:20px;color:var(--muted);font-size:13px;">Aucun module de donnees.</div>';
   }
 
-  el.innerHTML = html;
+  el.innerHTML = '<div id="prelecture-slot"></div>' + html;
+  loadPrelecture(currentCase.id);
+}
+
+// Rapport de pré-lecture (Pipeline_mrxs_blur_IA/nuit_nouvelles.py) : affiché seulement s'il existe
+async function loadPrelecture(caseId) {
+  const url = `${API}/cases/${caseId}/prelecture`;
+  try {
+    const r = await fetch(url, {method: 'HEAD'});
+    if (!r.ok) return;
+  } catch (e) { return; }
+  const slot = document.getElementById('prelecture-slot');
+  if (!slot) return;
+  slot.innerHTML = `<div class="card" style="border-left:3px solid var(--accent);">
+    <div class="card-header">Rapport de pré-lecture
+      <a href="${url}" target="_blank" rel="noopener" style="float:right;font-size:12px;">ouvrir dans un onglet</a></div>
+    <iframe src="${url}" title="Rapport de pré-lecture" loading="lazy"
+      style="width:100%;height:80vh;border:0;border-radius:var(--radius);background:#fff;"></iframe>
+  </div>`;
 }
 
 async function showModuleInline(moduleName) {

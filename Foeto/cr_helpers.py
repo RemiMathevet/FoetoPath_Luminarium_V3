@@ -13,6 +13,7 @@ import os
 import re
 
 from jinja2 import Environment, FileSystemLoader, TemplateError, Template, Undefined
+from jinja2.sandbox import SandboxedEnvironment
 
 from i18n import t as _t
 
@@ -118,9 +119,12 @@ def html_to_text(html_str: str) -> str:
 
 
 def render_user_template(source: str, context: dict) -> tuple[str, str]:
-    """Rend un template CR utilisateur → (html, texte)."""
-    html_str = Template(source, undefined=SilentUndefined,
-                        finalize=_finalize).render(**context)
+    """Rend un template CR utilisateur → (html, texte).
+
+    Sandbox obligatoire : le source vient de l'éditeur (tout compte can_write) ;
+    un Template nu exécute `{{ cycler.__init__.__globals__.os... }}` (bilan sécu 2026-11-06, H1)."""
+    html_str = SandboxedEnvironment(undefined=SilentUndefined, finalize=_finalize) \
+        .from_string(source).render(**context)
     html_str = (_drop_empty_sentences(html_str)
                 .replace(_EMPTY, "").replace(_FILLED, ""))
     return html_str, html_to_text(html_str)

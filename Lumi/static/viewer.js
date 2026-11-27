@@ -104,7 +104,14 @@ setInterval(() => {
 
 // ── Dictée vocale → note de la lame/photo ────────────────
 // La cible est figée au début de l'enregistrement : on peut changer de lame pendant la transcription.
-const voice = { rec: null, held: false };
+const voice = { rec: null, held: false, timer: null, dispo: true };
+// Litanicus (service de dictée) arrêté ou absent : bouton caché, touche V sans effet (message).
+function voiceDispo(ok) {
+    voice.dispo = ok;
+    const b = document.getElementById('btnVoice');
+    if (b) b.hidden = !ok;
+}
+const VOICE_MAX_S = 20;   // durée max d'une dictée (s)
 
 function voiceTarget() {
     if (state.viewMode === 'slide' && state.currentSlideIndex >= 0) return state.slides[state.currentSlideIndex];
@@ -112,9 +119,19 @@ function voiceTarget() {
     return null;
 }
 
+// Zone affichée (4 coins de l'écran → pixels niveau 0, rotation comprise) : devient une annotation audio
+function voiceZone() {
+    if (state.viewMode !== 'slide' || !state.osdViewer) return null;
+    const r = state.osdViewer.element.getBoundingClientRect();
+    return [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]]
+        .map(([x, y]) => annScreenToImage(x, y));
+}
+
 async function voiceStart(byKey = false) {
+    if (!voice.dispo) { toast('Dictée indisponible : le service Litanicus ne répond pas', true); return; }
     const t = voiceTarget();
     if (!t) { toast('Aucune lame/photo active', true); return; }
+    const zone = voiceZone();
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
     catch (e) { toast('Micro indisponible : ' + e.message, true); return; }
@@ -123,11 +140,31 @@ async function voiceStart(byKey = false) {
     rec.ondataavailable = ev => chunks.push(ev.data);
     rec.onstop = () => {
         stream.getTracks().forEach(tr => tr.stop());
-        voiceSend(new Blob(chunks, { type: rec.mimeType }), t);
+        voiceSend(new Blob(chunks, { type: rec.mimeType }), t, zone);
     };
     voice.rec = rec;
     rec.start();
     document.getElementById('btnVoice').classList.add('active');
+    // Compteur visible au-dessus de la lame ; arrêt automatique à VOICE_MAX_S (plusieurs phrases courtes
+    // passent mieux qu'un pavé, et le hub n'attend la transcription que 95 s)
+    let badge = document.getElementById('voiceTimer');
+    if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'voiceTimer';
+        badge.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:9999;'
+            + 'padding:6px 14px;border-radius:16px;font:600 18px/1 monospace;color:#fff;pointer-events:none';
+        document.body.appendChild(badge);
+    }
+    const t0 = Date.now();
+    const tick = () => {
+        const s = Math.floor((Date.now() - t0) / 1000);
+        badge.textContent = `● ${s} / ${VOICE_MAX_S} s`;
+        badge.style.background = s >= VOICE_MAX_S - 5 ? '#d35400' : '#c0392b';
+        if (s >= VOICE_MAX_S) voiceStop();
+    };
+    tick();
+    badge.style.display = 'block';
+    voice.timer = setInterval(tick, 250);
     if (byKey && !voice.held) voiceStop();   // V relâché pendant l'ouverture du micro
 }
 
@@ -135,16 +172,20 @@ function voiceStop() {
     if (!voice.rec) return;
     voice.rec.stop();
     voice.rec = null;
+    clearInterval(voice.timer);
+    const badge = document.getElementById('voiceTimer');
+    if (badge) badge.style.display = 'none';
     document.getElementById('btnVoice').classList.remove('active');
 }
 
 function voiceToggle() { voice.rec ? voiceStop() : voiceStart(); }
 
-async function voiceSend(blob, t) {
+async function voiceSend(blob, t, zone) {
     const fd = new FormData();
     fd.append('audio', blob, 'note.webm');
     fd.append('slide_id', t.name);
     fd.append('slide_path', t.path);
+    if (zone) fd.append('zone', JSON.stringify(zone));
     toast(`Transcription… (${t.name})`);
     try {
         const res = await fetch(_url('/api/slide/voice-note'), { method: 'POST', body: fd });
@@ -153,15 +194,49 @@ async function voiceSend(blob, t) {
         const data = await res.json();
         if (data.error) { toast('Dictée : ' + data.error, true); return; }
         if (!data.text) { toast('Dictée : rien entendu', true); return; }
-        toast(`${t.name} : « ${data.text} »`);
+        const lbl = (data.label || []).map(l => `${_LABELS[l.organ] || l.organ} ${l.status === 'patho' ? 'patho' : 'normal'}`);
+        toast(`${t.name} : « ${data.text} »${lbl.length ? ' → label lame : ' + lbl.join(', ') : ''}`);
         // Panneau de labellisation ouvert sur cette lame : resynchroniser, sinon labelSave écraserait la dictée
         const cur = voiceTarget();
         if (cur && cur.name === t.name) {
             state.labelNote = data.note;
             const el = document.getElementById('labelNote');
             if (el) el.value = data.note;
+            // Vue d'ensemble : la dictée était un label de lame (« membranes normales »)
+            if (lbl.length && state.viewMode === 'slide') {
+                for (const l of data.label) if (!(l.organ in state.labelOrgans)) state.labelOrgans[l.organ] = null;
+                _labelApresEcriture(data);
+            }
+            // Lame encore ouverte : l'annotation audio rejoint la liste (sinon annSave l'effacerait)
+            const a = data.annotation;
+            if (a && state.viewMode === 'slide') {
+                state.annotations.push({ id: a.id, points_px: a.points_px, color: a.color, label: a.label,
+                    note: a.note, class_id: '', tissue_type: a.tissue_type, level: a.level,
+                    created: a.created, dictee_id: a.dictee_id });
+                annUpdateCount(); annRenderList(); annRender();
+            }
         }
+        if (data.dictee_id) voiceSecondeEcoute(data.dictee_id, t, data.text, data.note);
     } catch (e) { toast('Dictée : ' + e.message, true); }
+}
+
+// Omni écoute après Whisper, côté serveur : on relit la dictée jusqu'à ce qu'il ait fini (2-20 s), puis
+// la note et l'annotation audio prennent les ⟨whisper / omni⟩ — sauf si elles ont été éditées entre-temps.
+async function voiceSecondeEcoute(id, t, texte, note) {
+    for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 3000));
+        let d;
+        try { d = await (await fetch(_url(`/api/dictee?id=${id}`))).json(); } catch (_) { continue; }
+        if (!d.fini) continue;
+        if (d.texte === texte) return;
+        const cur = voiceTarget();
+        if (!cur || cur.name !== t.name) return;   // autre lame : elle relira au chargement
+        const el = document.getElementById('labelNote');
+        if (el && el.value === note) { el.value = d.note; state.labelNote = d.note; }
+        const a = (state.annotations || []).find(x => x.dictee_id === id);
+        if (a && a.note === texte) { a.note = d.texte; annRenderList(); }
+        return;
+    }
 }
 
 document.addEventListener('keyup', (e) => {
@@ -309,6 +384,7 @@ async function selectCase(index) {
         state.photos = data.photos || [];
         renderCarousel();
         loadCaseIndex();
+        loadSignalements();
         // Load label summary for carousel badges
         fetch(_url(`/api/slides/label-summary?folder=${encodeURIComponent(caseData.path)}`))
             .then(r => r.json())
@@ -345,6 +421,29 @@ async function loadCaseIndex() {
         state.caseIndexData = (await r.json()).slides || {};
     } catch (e) { state.caseIndexData = {}; }
     renderCaseIndex();
+}
+
+// ── Signalements du cas (macro refaite fixée) ──
+async function loadSignalements(envoi) {
+    const btn = document.getElementById('btnMacroRefaite');
+    const cas = state.cases[state.currentCase];
+    if (!btn || !cas) return;
+    btn.style.display = '';
+    if (!envoi) btn.classList.remove('active');      // jamais l'état du cas précédent
+    try {
+        const r = await fetch(_url('/api/case/signalements' + (envoi ? '' : '?folder=' + encodeURIComponent(cas.path))),
+            envoi && {method: 'POST', headers: {'Content-Type': 'application/json'},
+                      body: JSON.stringify({folder: cas.path, ...envoi})});
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.status);
+        if (state.cases[state.currentCase] !== cas) return;   // on a changé de cas entre-temps
+        btn.classList.toggle('active', d.signalements.includes('macro_refaite_fixee'));
+    } catch (e) { toast('Signalement : ' + e.message, true); }
+}
+
+function toggleMacroRefaite() {
+    const actif = !document.getElementById('btnMacroRefaite').classList.contains('active');
+    loadSignalements({cle: 'macro_refaite_fixee', actif});
 }
 
 function renderCaseIndex() {
@@ -439,6 +538,9 @@ async function loadSlide(index) {
     state.currentPhotoIndex = -1;
     closeLabel();
     const slide = state.slides[index];
+    // Lire une lame = dicter bientôt : on réveille Omni (2e écoute) pendant qu'on navigue
+    fetch(_url('/api/dictee/reveil'), { method: 'POST' }).then(r => r.json())
+        .then(d => voiceDispo(d.service !== false)).catch(() => voiceDispo(false));
 
     setLoading(true);
     renderCarousel();
@@ -725,10 +827,10 @@ document.addEventListener('keydown', (e) => {
         case 'p': case 'P':
             toggleSuperpixelMode();
             break;
-        // W: Normal + Save + Next
+        // W : détourer (tracé libre) ↔ navigation, à la main gauche
         case 'w': case 'W':
             e.preventDefault();
-            labelNormalAndNext();
+            toggleDrawMode();
             break;
         // I: display settings toggle
         case 'i': case 'I':
@@ -792,6 +894,7 @@ fetch(_url('/api/foeto/structures')).then(r => r.json()).then(data => {
 
     const tissues = all.filter(s => s.domain === 'placenta' && s.type === 'tissu');
     PLACENTA_TISSUS = tissues.map(s => ({ name: s.name, label: s.label }));
+    labelRefreshUI();
     // Prefetch des quick picks (viewer_quick=1) par tissu → menu clic-droit DB-driven
     if (PLACENTA_TISSUS.length) {
         fetch(_url('/api/foeto/terms?organs=' + PLACENTA_TISSUS.map(t => t.name).join(',')))
@@ -831,9 +934,7 @@ function setDomain(domain, el) {
     // Labellisation tab: show/hide organ sections
     document.getElementById('labelPlacentaSection').style.display = domain === 'placenta' ? '' : 'none';
     document.getElementById('labelOrganSection').style.display = domain === 'foetus' ? '' : 'none';
-    // Reset label state on domain switch
-    state.labelOrgans = {};
-    state.labelDiagnoses = [];
+    // Les grilles cochées restent ouvertes d'un mode à l'autre : leur lecture est enregistrée
     labelRefreshUI();
 }
 
@@ -1027,6 +1128,7 @@ function switchTab(tab) {
     document.getElementById('tabAnnotate').style.display = tab === 'annotate' ? '' : 'none';
     // peindre par défaut : c'est le geste qui va dominer, détourer devient l'exception (P bascule)
     setEditMode(tab === 'annotate' ? 'paint' : 'nav');
+    _grillesRender();   // le panneau ne s'élargit pour la grille que sous Annoter
 }
 
 // Un seul outil arme le clic à la fois. Détourer et peindre se le disputaient (mousedown de tracé
@@ -1558,6 +1660,13 @@ function toggleSuperpixelMode() {
     setEditMode(state.editMode === 'paint' ? 'draw' : 'paint');
 }
 
+// Raccourci W : détourer (tracé libre) ↔ navigation, sans passer par la barre d'outils.
+// Ouvrir l'onglet Annoter arme la peinture par défaut : W passe alors directement au détourage.
+function toggleDrawMode() {
+    if (!document.getElementById('annPanel').classList.contains('visible')) openPanelRight('annotate');
+    setEditMode(state.editMode === 'draw' ? 'nav' : 'draw');
+}
+
 // Le serveur découpe la lame en tuiles fixes et met chacune en cache : on ne redemande jamais
 // une tuile déjà reçue, et le superpixel sous le curseur ne change pas quand on zoome.
 // Grille en simple affichage : aucun outil armé, pas de limite de champ, et le serveur ne sert
@@ -1876,6 +1985,7 @@ async function annSave() {
                 tissue_type: ann.tissue_type || state.tissueType,
                 ann_class: ann.class_id || '',
                 sp_key: ann.sp_key || null,
+                dictee_id: ann.dictee_id || null,
                 level: ann.level, level_name: ANN_LEVELS[ann.level],
                 area_px2: Math.round(areaPx2),
                 area_um2: areaUm2 ? Math.round(areaUm2) : null,
@@ -1891,6 +2001,11 @@ async function annSave() {
         });
         if (res.ok) {
             toast(`${res.feature_count} annotation(s) sauvegardée(s)`);
+            if (res.note != null) {   // dictée corrigée : la note de la lame a changé côté serveur
+                state.labelNote = res.note;
+                const el = document.getElementById('labelNote');
+                if (el) el.value = res.note;
+            }
             loadCaseIndex();
         } else toast('Erreur: ' + (res.error || 'inconnue'), true);
     } catch (e) { toast('Erreur réseau: ' + e.message, true); }
@@ -1932,6 +2047,7 @@ async function annLoad(slidePath) {
                         class_id: p.class_id || '',
                         tissue_type: p.tissue_type || '',
                         sp_key: p.sp_key || null,   // sans lui, un superpixel rechargé ne se dépeint plus
+                        dictee_id: p.dictee_id || null,   // annotation audio : sa note éditée corrige la dictée
                         level: p.level || 1,
                         created: p.created || '',
                     });
@@ -2525,395 +2641,217 @@ function resetDisplaySettings() {
     document.addEventListener('touchend', stopDrag);
 })();
 
-// ── Labellisation System ────────────────────────────────
+// ── Labellisation rapide + grilles de lecture (Hub_HTML/micro) ──
+// Onglet Labellisation : un clic = « membranes, normales » (N / P sur l'organe, organ_status direct).
+// Le nom de l'organe le coche et ouvre sa grille sous Annoter : chacune dans un cadre (?hote=1), qui
+// renvoie sa saisie à chaque clic : une lecture par lame et par grille (/api/slide/grille-save).
+// Une saisie de grille redérive le statut de SON organe (dernier qui écrit gagne, label rapide ou grille).
 
-function labelToggleTissue(tissue, el) {
-    if (tissue in state.labelOrgans) {
-        delete state.labelOrgans[tissue];
-        if (el) el.classList.remove('active');
-    } else {
-        state.labelOrgans[tissue] = 'normal';
-        if (el) el.classList.add('active');
+let GRILLES = {};              // organe -> [{base, fichier}]
+fetch(_url('/api/grilles')).then(r => r.json()).then(d => { GRILLES = d.grilles || {}; labelRefreshUI(); }).catch(() => {});
+
+// Lecteur = compte du hub quand le viewer passe par son proxy (/viewer) ; sinon le dernier saisi.
+let LECTEUR_SESSION = '';
+if (_BASE) fetch('/auth/api/me').then(r => r.ok ? r.json() : {}).then(m => { LECTEUR_SESSION = m.username || ''; }).catch(() => {});
+const _termes = {};            // dossier -> promesse du terme (SA) lu dans les bases du hub
+function _terme(dossier) {
+    return _termes[dossier] ||= fetch(_url(`/api/case/terme?dossier=${encodeURIComponent(dossier)}`))
+        .then(r => r.json()).then(d => d.terme_sa ?? null).catch(() => null);
+}
+
+state.labelOrgans = {};        // organe coché -> statut organ_status (null si rien d'enregistré)
+state.grilles = {};            // module -> {organe, saisie}
+state.grilleActive = null;     // fichier de la grille affichée
+let _grilleEcriture = Promise.resolve();   // écritures en file : la dernière saisie gagne
+
+function _lameCourante() {
+    if (state.viewMode !== 'slide' || state.currentSlideIndex < 0) return null;
+    return state.slides[state.currentSlideIndex];
+}
+
+function _lecteur() { try { return localStorage.getItem('lumi.lecteur') || ''; } catch (_) { return ''; } }
+
+function _organeEnregistre(organ) {
+    return state.labelOrgans[organ] != null || Object.values(state.grilles).some(g => g.organe === organ);
+}
+
+function _labelApresEcriture(res) {
+    const slide = _lameCourante();
+    if (!slide) return;
+    state.labelDiagnoses = res.diagnoses || [];
+    for (const o of Object.keys(state.labelOrgans)) state.labelOrgans[o] = null;
+    for (const o of res.organs || []) state.labelOrgans[o.organ] = o.status;
+    const s = (res.organs || []).length ? 'labeled' : 'unlabeled';
+    if (state.labelSummary[slide.name] !== s) {
+        state.labelSummary[slide.name] = s;
+        renderCarousel();
+        loadCaseIndex();
     }
     labelRefreshUI();
+}
+
+// N / P : un clic pose le statut, un second clic sur le même le retire.
+async function labelRapide(organ, status) {
+    const slide = _lameCourante();
+    if (!slide) return;
+    const res = await api('/api/slide/organ-status', { slide_id: slide.name, slide_path: slide.path, organ,
+        status: state.labelOrgans[organ] === status ? null : status });
+    if (!res.ok) { toast('Erreur: ' + (res.error || 'inconnue'), true); return; }
+    if (_lameCourante() === slide) { if (!(organ in state.labelOrgans)) state.labelOrgans[organ] = null; _labelApresEcriture(res); }
+}
+
+// Le nom : coche l'organe et ouvre sa grille sous Annoter ; décocher efface sa lecture (après confirmation).
+async function labelToggleOrgan(organ) {
+    if (organ in state.labelOrgans) {
+        if (_organeEnregistre(organ)) {
+            const slide = _lameCourante();
+            if (!slide || !confirm(`Retirer « ${_LABELS[organ] || organ} » de la lame ? Son label et sa grille sont effacés.`)) return;
+            const res = await api('/api/slide/grille-delete', { slide_id: slide.name, organe: organ });
+            if (!res.ok) { toast('Erreur: ' + (res.error || 'inconnue'), true); return; }
+            for (const [m, g] of Object.entries(state.grilles)) if (g.organe === organ) delete state.grilles[m];
+            delete state.labelOrgans[organ];
+            _labelApresEcriture(res);
+            return;
+        }
+        delete state.labelOrgans[organ];
+    } else {
+        state.labelOrgans[organ] = null;
+        if (GRILLES[organ]) { state.grilleActive = GRILLES[organ][0].fichier; switchTab('annotate'); }
+    }
+    labelRefreshUI();
+}
+
+function _organesRapides(domain) {
+    if (domain === 'foetus') return FOETO_ORGANS;
+    const l = PLACENTA_TISSUS.map(t => t.name);
+    for (const [o, gs] of Object.entries(GRILLES))
+        if (!l.includes(o) && gs.some(g => g.base.startsWith('placenta_'))) l.push(o);
+    return l;
+}
+
+function _rapideHTML(o) {
+    const st = state.labelOrgans[o];
+    const cls = !(o in state.labelOrgans) ? '' : st === 'patho' ? 'label-patho' : st === 'normal' ? 'label-normal' : 'selected';
+    const nom = _LABELS[o] || o.charAt(0).toUpperCase() + o.slice(1);
+    return `<span class="lr ${cls}"><span class="lr-nom" title="${GRILLES[o] ? 'Cocher et ouvrir la grille (Annoter)' : 'Cocher'}"
+        onclick="labelToggleOrgan('${o}')">${nom}${GRILLES[o] ? ' ▸' : ''}</span><button class="lr-n ${st === 'normal' ? 'on' : ''}"
+        title="Normal" onclick="labelRapide('${o}','normal')">N</button><button class="lr-p ${st === 'patho' ? 'on' : ''}"
+        title="Pathologique" onclick="labelRapide('${o}','patho')">P</button></span>`;
 }
 
 function labelRefreshUI() {
-    const hasOrgan = Object.keys(state.labelOrgans).length > 0;
-    document.getElementById('labelStatusSection').style.display = hasOrgan ? '' : 'none';
+    const pl = document.getElementById('labelRapidePlacenta'), fo = document.getElementById('labelOrganPills');
+    if (pl) pl.innerHTML = _organesRapides('placenta').map(_rapideHTML).join('');
+    if (fo) fo.innerHTML = _organesRapides('foetus').map(_rapideHTML).join('');
+    _grillesRender();
+}
 
-    const values = Object.values(state.labelOrgans);
-    const allNormal = values.length > 0 && values.every(v => v === 'normal');
-    const anyPatho = values.some(v => v === 'patho');
-    document.getElementById('btnNormal').classList.toggle('active', allNormal);
-    document.getElementById('btnPatho').classList.toggle('active', anyPatho);
+function _grillesListe() {
+    const l = [];
+    for (const o of Object.keys(state.labelOrgans)) for (const g of (GRILLES[o] || [])) l.push({ organe: o, ...g });
+    return l;
+}
 
-    document.getElementById('labelSignsSection').style.display = anyPatho ? '' : 'none';
-    document.getElementById('labelRetentionSection').style.display = anyPatho ? '' : 'none';
-    document.getElementById('labelMaturationSection').style.display = hasOrgan ? '' : 'none';
-
-    // Sync tissue buttons in placenta mode
-    if (state.domain === 'placenta') {
-        document.querySelectorAll('#labelPlacentaSection .tissue-btn').forEach(b => {
-            b.classList.toggle('active', b.dataset.tissue in state.labelOrgans);
-        });
+function _grillesRender() {
+    const bar = document.getElementById('grilleTabs'), box = document.getElementById('grilleCadres');
+    const liste = _lameCourante() ? _grillesListe() : [];
+    const voulus = new Set(liste.map(g => g.fichier));
+    box.querySelectorAll('iframe').forEach(f => { if (!voulus.has(f.dataset.fichier)) f.remove(); });
+    for (const g of liste) {
+        if (box.querySelector(`iframe[data-fichier="${g.fichier}"]`)) continue;
+        const f = document.createElement('iframe');
+        f.className = 'grille-cadre';
+        f.dataset.fichier = g.fichier;
+        f.dataset.organe = g.organe;
+        f.src = _url('/grilles/' + g.fichier) + '?hote=1';
+        box.appendChild(f);
     }
+    if (!voulus.has(state.grilleActive)) state.grilleActive = liste.length ? liste[0].fichier : null;
+    box.querySelectorAll('iframe').forEach(f => { f.style.display = f.dataset.fichier === state.grilleActive ? '' : 'none'; });
+    const titre = g => (GRILLES[g.organe].length > 1 ? g.base.charAt(0).toUpperCase() + g.base.slice(1) : (_LABELS[g.organe] || g.organe));
+    bar.innerHTML = liste.map(g =>
+        `<button class="ann-tab-btn grille-tab ${g.fichier === state.grilleActive ? 'active' : ''}" onclick="grilleOuvrir('${g.fichier}')">${titre(g)}</button>`
+    ).join('');
+    document.getElementById('labelGrillesSection').style.display = liste.length ? '' : 'none';
+    const annote = document.getElementById('tabAnnotate').style.display !== 'none';
+    document.getElementById('annPanel').classList.toggle('avec-grille', annote && liste.length > 0);
+}
 
-    labelRenderQuickTags();
-    _loadLabelTerms();
-    if (state.domain === 'foetus') {
-        labelRenderOrganPills();
+function grilleOuvrir(fichier) { state.grilleActive = fichier; _grillesRender(); }
+
+// Pont avec les grilles : « prête » -> on lui donne dossier, bloc, lecteur, terme et sa lecture ;
+// « saisie » -> on l'enregistre pour la lame affichée.
+window.addEventListener('message', async e => {
+    if (e.origin !== location.origin || !e.data) return;
+    const f = [...document.querySelectorAll('#grilleCadres iframe')].find(x => x.contentWindow === e.source);
+    const slide = _lameCourante();
+    if (!f || !slide) return;
+    const organe = f.dataset.organe, m = e.data;
+    if (m.type === 'grille:prete') {
+        const deja = state.grilles[m.module];
+        const [dossier, bloc] = slide.name.split('_');
+        const terme_sa = await _terme(dossier);
+        f.contentWindow.postMessage({
+            type: 'grille:init', dossier, blocs: bloc || '', terme_sa,
+            operateur: (deja && deja.saisie.operateur) || LECTEUR_SESSION || _lecteur(),
+            saisie: deja ? deja.saisie : null,
+        }, location.origin);
+    } else if (m.type === 'grille:saisie' && m.saisie) {
+        if (m.saisie.operateur) try { localStorage.setItem('lumi.lecteur', m.saisie.operateur); } catch (_) {}
+        state.grilles[m.module] = { organe, saisie: m.saisie };
+        const corps = { slide_id: slide.name, slide_path: slide.path, organe, saisie: m.saisie };
+        _grilleEcriture = _grilleEcriture.then(() => api('/api/slide/grille-save', corps)).then(res => {
+            if (res.ok) { if (_lameCourante() === slide) _labelApresEcriture(res); }
+            else toast('Grille non enregistrée : ' + (res.error || 'erreur'), true);
+        }).catch(err => toast('Grille non enregistrée : ' + err.message, true));
     }
-}
-
-function labelRenderOrganPills() {
-    const el = document.getElementById('labelOrganPills');
-    if (!el) return;
-    el.innerHTML = FOETO_ORGANS.map(o => {
-        const status = state.labelOrgans[o];
-        let cls = '';
-        if (status === 'normal') cls = 'label-normal';
-        else if (status === 'patho') cls = 'label-patho';
-        const label = _LABELS[o] || o;
-        return `<span class="ann-diag-tag organ-pill ${cls}" onclick="labelToggleOrgan('${o}')">${label}</span>`;
-    }).join('');
-}
-
-function labelToggleOrgan(organ) {
-    if (organ in state.labelOrgans) {
-        delete state.labelOrgans[organ];
-    } else {
-        state.labelOrgans[organ] = 'normal';
-    }
-    labelRefreshUI();
-}
-
-function setOrganStatus(status) {
-    const organs = Object.keys(state.labelOrgans);
-    if (organs.length === 0) { toast('Sélectionnez au moins un organe', true); return; }
-
-    if (status === 'normal') {
-        // If switching from patho to normal, confirm if diagnoses exist
-        const hadPatho = Object.values(state.labelOrgans).some(v => v === 'patho');
-        if (hadPatho && state.labelDiagnoses.length > 0) {
-            if (!confirm('Passer en Normal effacera les signes sélectionnés. Continuer ?')) return;
-            state.labelDiagnoses = [];
-        }
-    }
-
-    for (const org of organs) {
-        state.labelOrgans[org] = status;
-    }
-    labelRefreshUI();
-}
-
-function _loadLabelTerms() {
-    const organs = Object.keys(state.labelOrgans);
-    if (organs.length === 0) return;
-    const queryOrgans = state.domain === 'placenta' ? [...new Set([...organs, 'placenta'])] : organs;
-    fetch(_url('/api/foeto/terms?organs=' + queryOrgans.join(','))).then(r => r.json()).then(data => {
-        Object.assign(FOETO_TERMS_CACHE, data.terms || {});
-        Object.assign(FOETO_QUICK_CACHE, data.quick || {});
-        Object.assign(FOETO_RETENTION_CACHE, data.retention || {});
-        Object.assign(FOETO_MATURATION_CACHE, data.maturation || {});
-        labelRenderQuickTags();
-        labelRenderRetentionTags();
-        labelRenderMaturationTags();
-        labelRenderSelectedSigns();
-        _buildLabelSignOptions();
-    }).catch(() => {});
-}
-
-function labelRenderQuickTags() {
-    const el = document.getElementById('labelQuickTags');
-    if (!el) return;
-    const organs = Object.keys(state.labelOrgans);
-    if (organs.length === 0) { el.innerHTML = ''; return; }
-    let html = '';
-    for (const org of organs) {
-        const quick = FOETO_QUICK_CACHE[org] || [];
-        if (quick.length === 0) continue;
-        const label = _LABELS[org] || org.charAt(0).toUpperCase() + org.slice(1);
-        html += `<span style="font-size:9px;color:var(--text-muted);width:100%;margin-top:2px;">${label}</span>`;
-        const grouped = {};
-        for (const t of quick) { (grouped[t.group || ''] ??= []).push(t); }
-        for (const [grp, items] of Object.entries(grouped)) {
-            if (grp) html += `<span class="tag-group-label">${grp}</span>`;
-            html += items.map(t => {
-                const entry = _findDiagEntry(state.labelDiagnoses, t.id);
-                const sel = entry ? 'selected' : '';
-                const short = t.label.length > 40 ? t.label.slice(0, 38) + '...' : t.label;
-                const simBtn = sel ? ` <span class="sim-btn" onclick="event.stopPropagation();openSimilar('${t.id}')" title="Lames similaires">&#128269;</span>` : '';
-                let gradeHtml = '';
-                if (sel && _isGradable(t.id)) {
-                    const g = _diagGrade(entry);
-                    gradeHtml = `<span class="grade-btns">${FOETO_GRADES[t.id].map(gi =>
-                        `<span class="grade-btn${g===gi.grade?' active':''}" title="${gi.desc}" onclick="event.stopPropagation();labelSetGrade('${t.id}',${gi.grade})">G${gi.grade}</span>`
-                    ).join('')}</span>`;
-                }
-                return `<span class="ann-diag-tag ${sel}" title="${t.label}" onclick="labelToggleDiag('${t.id}')">${short}${simBtn}</span>${gradeHtml}`;
-            }).join('');
-        }
-    }
-    el.innerHTML = html || '<span style="font-size:10px;color:var(--text-muted);">Aucun signe rapide</span>';
-}
-
-function _labelTermLabel(id) {
-    for (const org of Object.keys(state.labelOrgans)) {
-        for (const terms of Object.values(FOETO_TERMS_CACHE[org] || {})) {
-            const t = terms.find(x => x.id === id); if (t) return t.label;
-        }
-        for (const cache of [FOETO_RETENTION_CACHE, FOETO_MATURATION_CACHE, FOETO_QUICK_CACHE]) {
-            const t = (cache[org] || []).find(x => x.id === id); if (t) return t.label;
-        }
-    }
-    return id;
-}
-
-function labelRenderSelectedSigns() {
-    const el = document.getElementById('labelSelectedSigns');
-    if (!el) return;
-    if (!state.labelDiagnoses.length) { el.innerHTML = ''; return; }
-    el.innerHTML = '<span class="ann-tools-row-label" style="width:100%;margin-top:2px;">Sélectionnés</span>' +
-        state.labelDiagnoses.map(d => {
-            const base = _diagBaseId(d), g = _diagGrade(d);
-            const lbl = _labelTermLabel(base) + (g ? ` (G${g})` : '');
-            return `<span class="ann-diag-tag selected" title="Retirer" onclick="labelToggleDiag('${base}')">${lbl} &times;</span>`;
-        }).join('');
-}
-
-function _labelRefreshDiags() {
-    labelRenderQuickTags(); labelRenderRetentionTags(); labelRenderMaturationTags();
-    labelRenderSelectedSigns(); labelSignSearchUpdate();
-}
-
-function labelToggleDiag(id) {
-    const existing = _findDiagEntry(state.labelDiagnoses, id);
-    if (existing) state.labelDiagnoses.splice(state.labelDiagnoses.indexOf(existing), 1);
-    else state.labelDiagnoses.push(id);
-    _labelRefreshDiags();
-}
-
-function labelSetGrade(termId, grade) {
-    const existing = _findDiagEntry(state.labelDiagnoses, termId);
-    if (existing) state.labelDiagnoses.splice(state.labelDiagnoses.indexOf(existing), 1);
-    const cur = _diagGrade(existing || '');
-    // ponytail: toggle off if same grade clicked again
-    state.labelDiagnoses.push(cur === grade ? termId : `${termId}.G${grade}`);
-    _labelRefreshDiags();
-}
-
-function labelRenderRetentionTags() {
-    const el = document.getElementById('labelRetentionTags');
-    if (!el) return;
-    const organs = Object.keys(state.labelOrgans);
-    let html = '';
-    for (const org of organs) {
-        const items = FOETO_RETENTION_CACHE[org] || [];
-        if (items.length === 0) continue;
-        const label = _LABELS[org] || org;
-        html += `<span style="font-size:9px;color:var(--text-muted);width:100%;margin-top:2px;">${label}</span>`;
-        html += items.map(t => {
-            const entry = _findDiagEntry(state.labelDiagnoses, t.id);
-            const sel = entry ? 'selected' : '';
-            const short = t.label.length > 50 ? t.label.slice(0, 48) + '...' : t.label;
-            const simBtn = sel ? ` <span class="sim-btn" onclick="event.stopPropagation();openSimilar('${t.id}')" title="Lames similaires">&#128269;</span>` : '';
-            let gradeHtml = '';
-            if (sel && _isGradable(t.id)) {
-                const g = _diagGrade(entry);
-                gradeHtml = `<span class="grade-btns">${FOETO_GRADES[t.id].map(gi =>
-                    `<span class="grade-btn${g===gi.grade?' active':''}" title="${gi.desc}" onclick="event.stopPropagation();labelSetGrade('${t.id}',${gi.grade})">G${gi.grade}</span>`
-                ).join('')}</span>`;
-            }
-            return `<span class="ann-diag-tag retention-tag ${sel}" title="${t.label}" onclick="labelToggleDiag('${t.id}')">${short}${simBtn}</span>${gradeHtml}`;
-        }).join('');
-    }
-    el.innerHTML = html || '';
-}
-
-function labelRenderMaturationTags() {
-    const el = document.getElementById('labelMaturationTags');
-    if (!el) return;
-    const organs = Object.keys(state.labelOrgans);
-    let html = '';
-    for (const org of organs) {
-        const items = FOETO_MATURATION_CACHE[org] || [];
-        if (items.length === 0) continue;
-        const label = _LABELS[org] || org;
-        html += `<span style="font-size:9px;color:var(--text-muted);width:100%;margin-top:2px;">${label}</span>`;
-        const grouped = {};
-        for (const t of items) { (grouped[t.group || ''] ??= []).push(t); }
-        for (const [grp, gItems] of Object.entries(grouped)) {
-            if (grp) html += `<span class="tag-group-label">${grp}</span>`;
-            html += gItems.map(t => {
-                const entry = _findDiagEntry(state.labelDiagnoses, t.id);
-                const sel = entry ? 'selected' : '';
-                const short = t.label.length > 50 ? t.label.slice(0, 48) + '...' : t.label;
-                let gradeHtml = '';
-                if (sel && _isGradable(t.id)) {
-                    const g = _diagGrade(entry);
-                    gradeHtml = `<span class="grade-btns">${FOETO_GRADES[t.id].map(gi =>
-                        `<span class="grade-btn${g===gi.grade?' active':''}" title="${gi.desc}" onclick="event.stopPropagation();labelSetGrade('${t.id}',${gi.grade})">G${gi.grade}</span>`
-                    ).join('')}</span>`;
-                }
-                return `<span class="ann-diag-tag maturation-tag ${sel}" title="${t.label}" onclick="labelToggleDiag('${t.id}')">${short}</span>${gradeHtml}`;
-            }).join('');
-        }
-    }
-    el.innerHTML = html || '';
-}
-
-let _labelSignOptions = [];
-function _buildLabelSignOptions() {
-    _labelSignOptions = [];
-    for (const org of Object.keys(state.labelOrgans)) {
-        const byAxis = FOETO_TERMS_CACHE[org] || {};
-        const label = _LABELS[org] || org;
-        for (const terms of Object.values(byAxis)) {
-            for (const t of terms) _labelSignOptions.push({ ...t, org, orgLabel: label });
-        }
-    }
-}
-
-function labelSignSearchUpdate() {
-    const q = (document.getElementById('labelSignSearch').value || '').toLowerCase().trim();
-    const el = document.getElementById('labelSignResults');
-    if (!q || q.length < 3) { el.innerHTML = ''; return; }
-    const hits = _labelSignOptions.filter(t => t.label.toLowerCase().includes(q)).slice(0, 15);
-    if (hits.length === 0) { el.innerHTML = '<span style="font-size:10px;color:var(--text-muted);padding:2px 4px;">Aucun résultat</span>'; return; }
-    el.innerHTML = hits.map(t => {
-        const entry = _findDiagEntry(state.labelDiagnoses, t.id);
-        const sel = entry ? 'selected' : '';
-        const short = t.label.length > 55 ? t.label.slice(0, 53) + '...' : t.label;
-        const simBtn = sel ? ` <span class="sim-btn" onclick="event.stopPropagation();openSimilar('${t.id}')" title="Lames similaires">&#128269;</span>` : '';
-        let gradeHtml = '';
-        if (sel && _isGradable(t.id)) {
-            const g = _diagGrade(entry);
-            gradeHtml = `<span class="grade-btns">${FOETO_GRADES[t.id].map(gi =>
-                `<span class="grade-btn${g===gi.grade?' active':''}" title="${gi.desc}" onclick="event.stopPropagation();labelSetGrade('${t.id}',${gi.grade})">G${gi.grade}</span>`
-            ).join('')}</span>`;
-        }
-        return `<span class="ann-diag-tag ${sel}" title="${t.orgLabel}: ${t.label}" onclick="labelToggleDiag('${t.id}')">${short}${simBtn}</span>${gradeHtml}`;
-    }).join('');
-}
+});
 
 async function labelSave() {
-    if (state.viewMode !== 'slide' || state.currentSlideIndex < 0) return;
-    const slide = state.slides[state.currentSlideIndex];
-    const slideId = slide.name; // stem
-    const organs = Object.entries(state.labelOrgans).map(([organ, status]) => ({ organ, status }));
-    const note = document.getElementById('labelNote').value.trim();
-
+    const slide = _lameCourante();
+    if (!slide) return;
     try {
-        const res = await api('/api/slide/label-save', {
-            slide_id: slideId,
-            slide_path: slide.path,
-            organs: organs,
-            diagnoses: state.labelDiagnoses,
-            note: note,
+        const res = await api('/api/slide/note-save', {
+            slide_id: slide.name, slide_path: slide.path,
+            note: document.getElementById('labelNote').value.trim(),
         });
-        if (res.ok) {
-            toast('Labellisation sauvegardée');
-            loadCaseIndex();
-            // Update local carousel badge
-            state.labelSummary[slideId] = res.labeled ? 'labeled' : 'unlabeled';
-            renderCarousel();
-        } else {
-            toast('Erreur: ' + (res.error || 'inconnue'), true);
-        }
+        if (res.ok) toast('Note sauvegardée');
+        else toast('Erreur: ' + (res.error || 'inconnue'), true);
     } catch (e) { toast('Erreur réseau: ' + e.message, true); }
-}
-
-async function labelNormalAndNext() {
-    if (state.viewMode !== 'slide' || state.currentSlideIndex < 0) return;
-    const organs = Object.keys(state.labelOrgans);
-    if (organs.length === 0) { toast('Sélectionnez au moins un organe/tissu', true); return; }
-    for (const org of organs) state.labelOrgans[org] = 'normal';
-    state.labelDiagnoses = [];
-    await labelSave();
-    navNext();
 }
 
 async function labelLoad(slideId) {
     state.labelOrgans = {};
     state.labelDiagnoses = [];
-    state.labelNote = '';
+    state.grilles = {};
+    state.grilleActive = null;
+    document.getElementById('grilleCadres').innerHTML = '';
     const noteEl = document.getElementById('labelNote');
     if (noteEl) noteEl.value = '';
-
     try {
-        const res = await fetch(_url(`/api/slide/label-status?slide_id=${encodeURIComponent(slideId)}`));
-        const data = await res.json();
-        if (data.organs && data.organs.length > 0) {
-            for (const o of data.organs) {
-                state.labelOrgans[o.organ] = o.status;
-            }
-        }
-        if (data.diagnoses) state.labelDiagnoses = data.diagnoses;
-        if (data.note) {
-            state.labelNote = data.note;
-            if (noteEl) noteEl.value = data.note;
-        }
+        const q = encodeURIComponent(slideId);
+        const [st, gr] = await Promise.all([
+            fetch(_url(`/api/slide/label-status?slide_id=${q}`)).then(r => r.json()),
+            fetch(_url(`/api/slide/grilles?slide_id=${q}`)).then(r => r.json()),
+        ]);
+        if (!_lameCourante() || _lameCourante().name !== slideId) return;   // lame changée entre-temps
+        for (const g of gr.grilles || []) state.grilles[g.module] = { organe: g.organe, saisie: g.saisie };
+        for (const g of Object.values(state.grilles)) state.labelOrgans[g.organe] = null;
+        for (const o of st.organs || []) state.labelOrgans[o.organ] = o.status;
+        state.labelDiagnoses = st.diagnoses || [];
+        if (st.note && noteEl) noteEl.value = st.note;
     } catch (e) {}
-
     labelRefreshUI();
 }
 
 // ── Context Menu (right-click on viewer) ─────────────────
 
-// Sous-menu d'un tissu construit depuis les quick picks DB (viewer_quick=1), plus aucun signe hardcodé.
-function _ctxOrganSubmenu(organ) {
-    let html = `<div class="ctx-menu-item accent" onclick="ctxLabelQuick('${organ}','normal')"><span class="ctx-check">&#10003;</span> Normal</div>`;
-    for (const t of (FOETO_QUICK_CACHE[organ] || [])) {
-        const sel = state.labelDiagnoses.includes(t.id);
-        html += `<div class="ctx-menu-item ${sel ? 'selected' : ''}" onclick="ctxLabelQuick('${organ}','patho','${t.id}')"><span class="ctx-check">${sel ? '&#10003;' : ''}</span>${t.label}</div>`;
-    }
-    return html;
-}
-
+// La labellisation rapide (Normal → suivante, signes par tissu) est partie avec les grilles :
+// le menu garde l'annotation, les lames similaires et la note.
 function showContextMenu(x, y) {
     if (state.viewMode !== 'slide' || state.currentSlideIndex < 0) return;
     const menu = document.getElementById('ctxMenu');
-    const organs = Object.keys(state.labelOrgans);
-    const anyPatho = Object.values(state.labelOrgans).some(v => v === 'patho');
-
-    let html = '';
-    // Normal + Save + Next
-    html += `<div class="ctx-menu-item accent" onclick="ctxNormal()"><span class="ctx-check">&#10003;</span> Normal &rarr; suivante</div>`;
-
-    // Placenta labelling tree (DB-driven : un sous-menu par tissu, signes = quick picks)
-    if (state.domain === 'placenta') {
-        html += '<div class="ctx-menu-sep"></div>';
-        for (const t of PLACENTA_TISSUS) {
-            html += `<div class="ctx-menu-sub"><div class="ctx-menu-item">${t.label} &#9656;</div><div class="ctx-submenu">${_ctxOrganSubmenu(t.name)}</div></div>`;
-        }
-    }
-
-    // Quick picks grouped by type_patho (only if organ selected + patho)
-    if (organs.length > 0 && anyPatho) {
-        const all = [];
-        for (const org of organs) {
-            for (const t of (FOETO_QUICK_CACHE[org] || [])) {
-                if (!all.find(p => p.id === t.id)) all.push(t);
-            }
-        }
-        if (all.length > 0) {
-            const grouped = {};
-            for (const t of all) { (grouped[t.group || ''] ??= []).push(t); }
-            for (const [grp, items] of Object.entries(grouped)) {
-                html += '<div class="ctx-menu-sep"></div>';
-                if (grp) html += `<div class="ctx-menu-group">${grp}</div>`;
-                for (const p of items) {
-                    const sel = state.labelDiagnoses.includes(p.id);
-                    const short = p.label.length > 35 ? p.label.slice(0, 33) + '...' : p.label;
-                    html += `<div class="ctx-menu-item ${sel ? 'selected' : ''}" onclick="ctxToggleSign('${p.id}')"><span class="ctx-check">${sel ? '&#10003;' : ''}</span>${short}</div>`;
-                }
-            }
-        }
-    }
-
-    html += '<div class="ctx-menu-sep"></div>';
-    html += `<div class="ctx-menu-item" onclick="ctxAnnotate()"><span class="ctx-check">&#9998;</span> Annoter ici &rarr;</div>`;
+    let html = `<div class="ctx-menu-item" onclick="ctxAnnotate()"><span class="ctx-check">&#9998;</span> Annoter ici &rarr;</div>`;
     if (state.labelDiagnoses.length > 0) {
         html += `<div class="ctx-menu-item" onclick="ctxSimilar()"><span class="ctx-check">&#128269;</span> Lames similaires &rarr;</div>`;
     }
@@ -2929,27 +2867,6 @@ function showContextMenu(x, y) {
 
 function hideContextMenu() {
     document.getElementById('ctxMenu').classList.remove('visible');
-}
-
-function ctxNormal() {
-    hideContextMenu();
-    labelNormalAndNext();
-}
-
-function ctxLabelQuick(organ, status, diagId) {
-    hideContextMenu();
-    state.labelOrgans[organ] = status;
-    if (diagId && !state.labelDiagnoses.includes(diagId)) state.labelDiagnoses.push(diagId);
-    labelRefreshUI();
-    labelSave();
-}
-
-function ctxToggleSign(id) {
-    labelToggleDiag(id);
-    // Re-render menu in place to update checkmarks
-    const menu = document.getElementById('ctxMenu');
-    const rect = menu.getBoundingClientRect();
-    showContextMenu(rect.left, rect.top);
 }
 
 function ctxAnnotate() {

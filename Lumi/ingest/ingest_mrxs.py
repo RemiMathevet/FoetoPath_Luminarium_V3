@@ -99,19 +99,28 @@ def slide_size_mo(mrxs_file: Path, dat_dir: Path | None) -> float:
     return total / (1024 * 1024)
 
 
+def fichiers_dat(d: Path) -> list[Path]:
+    """Un dossier Data MRXS est PLAT. Ses sous-dossiers ne sont pas à la lame : quand la sortie de la release
+    D4V21 (<lame>/mirax/<lame>_x28.mrxs, <lame>/heatmaps/) porte le nom de la lame pleine résolution posée
+    à côté, ils restent dans la source pour importer_d4v21 (le 2026-11-16 : 12 copies _x28 emportées en hot)."""
+    return [f for f in d.iterdir() if f.is_file()]
+
+
 def rsync_robust(src: Path, dst: Path) -> None:
-    """rsync with checksum verification. Raises on failure."""
+    """rsync with checksum verification. Raises on failure. Dossier : premier niveau seulement."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if shutil.which("rsync") is None:
         # Windows : pas de rsync. Copie Python ; verify_transfer passe ensuite
         # avant toute suppression de la source, comme après rsync.
         if src.is_dir():
-            shutil.copytree(src, dst, dirs_exist_ok=True)
+            dst.mkdir(exist_ok=True)
+            for f in fichiers_dat(src):
+                shutil.copy2(f, dst / f.name)
         else:
             shutil.copy2(src, dst)
         return
     cmd = [
-        "rsync", "-a", "--checksum", "--whole-file",
+        "rsync", "-a", "--checksum", "--whole-file", "--exclude=*/",
         str(src) + ("/" if src.is_dir() else ""),
         str(dst) + ("/" if src.is_dir() else ""),
     ]
@@ -125,7 +134,7 @@ def verify_transfer(src: Path, dst: Path) -> bool:
     if src.is_file():
         return dst.is_file() and dst.stat().st_size == src.stat().st_size
     if src.is_dir():
-        src_files = sorted(f.relative_to(src) for f in src.rglob("*") if f.is_file())
+        src_files = sorted(f.relative_to(src) for f in fichiers_dat(src))
         for rel in src_files:
             dst_f = dst / rel
             src_f = src / rel
@@ -142,6 +151,14 @@ def safe_remove(path: Path) -> None:
         path.unlink()
     elif path.is_dir():
         shutil.rmtree(path)
+
+
+def remove_dat(d: Path) -> None:
+    """Source : seuls les fichiers copiés partent ; le dossier n'est retiré que s'il est vide."""
+    for f in fichiers_dat(d):
+        f.unlink()
+    if not any(d.iterdir()):
+        d.rmdir()
 
 
 # ── discovery ───────────────────────────────────────────────────────────
@@ -190,12 +207,14 @@ def ingest(src_dir: Path, dst_dir: Path, db_path: Path, dry_run: bool) -> None:
 
     # Filtrer les lames déjà importées
     to_process = []
+    lot = {m.stem for m, _ in slides}
     for mrxs, dat_dir in slides:
         if lame_exists(conn, mrxs.stem):
             log.info("SKIP  %s  (déjà en base)", mrxs.stem)
-        elif (complete := COPIE_ALLEGEE.sub("", mrxs.stem)) != mrxs.stem and lame_exists(conn, complete):
-            # ponytail: la lame complète prime ; la copie _xN reste dans la source
-            log.info("SKIP  %s  (lame complète %s déjà en base)", mrxs.stem, complete)
+        elif (complete := COPIE_ALLEGEE.sub("", mrxs.stem)) != mrxs.stem and (
+                lame_exists(conn, complete) or complete in lot):
+            # ponytail: la lame complète prime (en base ou dans ce lot) ; la copie _xN reste dans la source
+            log.info("SKIP  %s  (lame complète %s en base ou dans ce lot)", mrxs.stem, complete)
         else:
             to_process.append((mrxs, dat_dir))
 
@@ -243,10 +262,13 @@ def ingest(src_dir: Path, dst_dir: Path, db_path: Path, dry_run: bool) -> None:
             lame_id = insert_lame(conn, nom, taille)
             log.info("  DB  id=%s  %.1f Mo", lame_id[:8], taille)
 
-            # 4. Supprimer la source (uniquement après insertion DB réussie)
+            # 4. Supprimer la source (uniquement après insertion DB réussie), copie d'abord écrite sur disque :
+            # avec 512 Go de RAM, rsync finit dans le cache (64 Go Dirty le 18/11) ; effacer avant = perte au moindre arrêt
+            if hasattr(os, "sync"):
+                os.sync()
             safe_remove(mrxs)
             if dat_dir:
-                safe_remove(dat_dir)
+                remove_dat(dat_dir)
             log.info("  OK  source supprimée")
 
             ok += 1
@@ -288,5 +310,32 @@ def main() -> None:
     ingest(args.src, args.dst, db_path, args.dry_run)
 
 
+def _check() -> None:
+    """Disposition du 2026-11-16 : <lame>.mrxs + <lame>/ (Data) + <lame>/mirax/<lame>_x28.mrxs (release)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        src, dst, db = Path(t) / "src", Path(t) / "hot", Path(t) / "l.db"
+        lame = src / "25P1234_1_1"
+        (lame / "mirax" / "25P1234_1_1_x28").mkdir(parents=True)
+        (lame / "heatmaps").mkdir()
+        for f in ("Slidedat.ini", "Data0000.dat", "mirax/25P1234_1_1_x28/Data0000.dat",
+                  "heatmaps/25P1234_1_1__villos.json"):
+            (lame / f).write_bytes(b"x")
+        (src / "25P1234_1_1.mrxs").write_bytes(b"m")
+        (lame / "mirax" / "25P1234_1_1_x28.mrxs").write_bytes(b"m")
+        dst.mkdir()
+        ingest(src, dst, db, dry_run=False)
+        assert sorted(p.relative_to(dst).as_posix() for p in dst.rglob("*")) == [
+            "25P1234_1_1", "25P1234_1_1.mrxs", "25P1234_1_1/Data0000.dat", "25P1234_1_1/Slidedat.ini"]
+        assert (lame / "mirax" / "25P1234_1_1_x28.mrxs").exists() and (lame / "heatmaps").is_dir()
+        assert not (src / "25P1234_1_1.mrxs").exists() and not (lame / "Slidedat.ini").exists()
+        with sqlite3.connect(db) as c:
+            assert [r for r, in c.execute("SELECT nom_lame FROM lames")] == ["25P1234_1_1"]
+    print("ok")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--check"]:
+        _check()
+    else:
+        main()

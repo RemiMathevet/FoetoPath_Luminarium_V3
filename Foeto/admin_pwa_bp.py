@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 import db
 from config import PHOTO_EXTENSIONS
+from utils.file_ops import save_keeping_previous
 from i18n import t
 
 log = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ def api_pwa_submit():
                 if ext not in PHOTO_EXTENSIONS:
                     continue
                 photo_path = case_dir / f"{dossier}_{photo_key}{ext}"
-                fobj.save(str(photo_path))
+                save_keeping_previous(photo_path, fobj.save)
                 photos_saved += 1
 
     for key in request.form:
@@ -117,8 +118,7 @@ def api_pwa_submit():
             try:
                 img_bytes = base64.b64decode(b64_content)
                 photo_path = case_dir / f"{dossier}_{photo_key}{ext}"
-                with open(photo_path, "wb") as f:
-                    f.write(img_bytes)
+                save_keeping_previous(photo_path, lambda p: Path(p).write_bytes(img_bytes))
                 photos_saved += 1
             except (ValueError, OSError):
                 log.warning("Failed to save photo for %s", dossier, exc_info=True)

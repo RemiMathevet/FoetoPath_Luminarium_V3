@@ -285,6 +285,7 @@ TEMPLATE_VARIABLES = {
         ("labellisation_micro_text", "Texte microscopie labellisation (organe : description)"),
         ("labellisation_table", "Tableau [{organe, statut, findings: [{text, nb_lames}], notes}]"),
         ("composite_micro_text", "Texte composite : normal par défaut, pathologies remplacent"),
+        ("dictees_micro_text", "Phrases dictées et notes des lames, brutes (« Lame 4_1 : … »)"),
     ],
     # ── Conclusion ──
     "Conclusion": [
@@ -365,6 +366,7 @@ TEMPLATE_VARIABLES_PLACENTA = {
         ("labellisation_micro_text", "Labellisation FOETO (texte organe : description)"),
         ("labellisation_table", "Tableau [{organe, statut, findings: [{text, nb_lames}], notes}]"),
         ("composite_micro_text", "Texte composite : placenta normal par défaut, compartiments pathologiques remplacés"),
+        ("dictees_micro_text", "Phrases dictées et notes des lames, brutes (« Lame 4_1 : … »)"),
     ],
     "Helpers": [
         ("_completude(completude)", "Formate complétude en texte"),

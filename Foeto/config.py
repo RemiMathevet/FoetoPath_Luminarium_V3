@@ -61,6 +61,10 @@ KNOWN_MODULES_PEDIATRIQUE = [
     "last_cr", "last_cr_llm",
 ]
 
+# Curetages (divers.db) : clinique reprise de la demande ; macro remplie par la PWA à venir ;
+# cr = CR retouché dans l'onglet CR ({"texte": …}).
+KNOWN_MODULES_DIVERS = ["clinique", "macro", "cr"]
+
 # ── Dossiers macro (foetus) ──────────────────────────────────────────────
 
 MACRO_FOLDER_TYPES = ["photos", "frais", "autopsie", "fixe", "neuropath"]

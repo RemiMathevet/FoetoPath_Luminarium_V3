@@ -43,6 +43,13 @@ button {
   font: inherit; font-size: 14px; padding: 10px 18px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--border); background: var(--surface2); color: var(--text);
 }
+.alerte { color: var(--warning); }
+td details summary { cursor: pointer; color: var(--text2); }
+td .diff { font-size: 12px; color: var(--text2); line-height: 1.5; max-width: 520px; white-space: normal; }
+input.numero {
+  font: inherit; width: 120px; padding: 4px 6px; border-radius: 6px;
+  border: 1px solid var(--warning); background: var(--bg); color: var(--text);
+}
 button.principal { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .45; cursor: default; }
 </style>
@@ -56,7 +63,9 @@ button:disabled { opacity: .45; cursor: default; }
   <div><a href="/admin/settings">← Paramètres</a></div>
   <h1>Import Monolithe</h1>
   <p class="sous">Les JSON exportés par les modules du Monolithe. Les modules fœtaux vont dans la base
-    fœtus, <code>macro_placenta</code> dans la base placenta. Rien n'est écrit avant la confirmation.</p>
+    fœtus, <code>macro_placenta</code> dans la base placenta. Chaque fichier est comparé aux autres
+    exports du lot et à ce qui est en base : les doublons sont décochés, ce qui est à trancher (numéro
+    douteux, valeurs déjà saisies, autre pièce) n'est jamais coché d'office. Rien n'est écrit avant la confirmation.</p>
 
   <label class="depot" id="depot">
     Déposer les fichiers ici, ou cliquer pour les choisir
@@ -100,73 +109,130 @@ function compterCliches(n) {
        + Object.values(n).reduce((s, x) => s + (x && typeof x === 'object' ? compterCliches(x) : 0), 0);
 }
 
+// Le contenu sans les octets des clichés : le serveur compare, le navigateur n'envoie que la saisie.
+function alleger(n) {
+  if (Array.isArray(n)) return n.map(alleger);
+  if (!n || typeof n !== 'object') return n;
+  return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === 'data_base64' ? null : alleger(v)]));
+}
+
 async function ajouter(liste) {
   for (const f of liste) {
-    if (fichiers.some(x => x.f.name === f.name && x.f.size === f.size)) continue;
-    const e = {f};
+    if (fichiers.some(x => x.f.name === f.name && x.f.size === f.size && x.f.lastModified === f.lastModified)) continue;
+    const e = {f, choix: ''};
     try {
       const d = JSON.parse(await f.text());
       Object.assign(e, {dossier: String(d.dossier || '').trim().toUpperCase(), module: d.module,
-                        exported_at: d.exported_at, cliches: compterCliches(d)});
+                        exported_at: d.exported_at || '', cliches: compterCliches(d), contenu: alleger(d)});
     } catch (err) {
       e.erreur = 'JSON illisible';
     }
     fichiers.push(e);
   }
-  fichiers.sort((a, b) => (a.dossier || '').localeCompare(b.dossier || '')
-                       || (ORDRE[a.module] ?? 1) - (ORDRE[b.module] ?? 1));
-  const aVerifier = fichiers.filter(e => !e.erreur && !e.apercu);
-  if (aVerifier.length) {
+  await examiner();
+}
+
+// Le lot entier est réexaminé à chaque changement : un doublon se juge sur l'ensemble.
+async function examiner() {
+  const lot = fichiers.filter(e => e.contenu && !e.etat);
+  if (lot.length) {
     const r = await fetch('/admin/api/monolithe/apercu', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({fichiers: aVerifier.map(e => ({dossier: e.dossier, module: e.module}))})});
+      body: JSON.stringify({fichiers: lot.map(e => ({nom: e.f.name, dossier: e.dossier, module: e.module,
+        exported_at: e.exported_at, contenu: e.contenu, choix: e.choix}))})});
     const d = await r.json();
     if (!r.ok) { alert(d.error || r.status); return; }
-    d.fichiers.forEach((a, i) => { aVerifier[i].apercu = a; if (a.erreur) aVerifier[i].erreur = a.erreur; });
+    d.fichiers.forEach((a, i) => {
+      lot[i].apercu = a;
+      lot[i].erreur = a.erreur;
+      lot[i].coche = !a.erreur && a.conseil === 'importer';
+    });
   }
+  // Ordre d'export : le plus récent est écrit en dernier.
+  fichiers.sort((a, b) => cible(a).localeCompare(cible(b)) || (ORDRE[a.module] ?? 1) - (ORDRE[b.module] ?? 1)
+                       || String(a.module || '').localeCompare(String(b.module || ''))
+                       || (a.exported_at || '').localeCompare(b.exported_at || ''));
   afficher();
+}
+
+const cible = (e) => e.apercu?.dossier || e.dossier || '';
+const ETATS = {identique: 'identique', avancee: 'ajouts seulement', incomplet: 'moins complet',
+               revision: 'valeurs modifiées', autre_piece: 'clichés tous différents : autre pièce, ou macro refaite'};
+const val = (v) => v === null || v === undefined || v === '' ? '∅' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+
+function detail(titre, champs, cliches) {
+  const c = cliches ? ` · clichés +${cliches.ajoutes.length} ~${cliches.remplaces.length} −${cliches.retires.length}` : '';
+  if (!champs.length) return `<div>${esc(titre)}${c}</div>`;
+  return `<details><summary>${esc(titre)} · ${champs.length} champ(s)${c}</summary><div class="diff">`
+    + champs.slice(0, 80).map(x => `${esc(x.champ)} : ${esc(val(x.avant))} → <b>${esc(val(x.apres))}</b>`).join('<br>')
+    + '</div></details>';
 }
 
 function action(e) {
   if (e.erreur) return esc(e.erreur);
   const a = e.apercu;
   // Plusieurs fichiers du même dossier : seul le premier crée le cas.
-  const premier = fichiers.find(x => !x.erreur && x.dossier === e.dossier && x.apercu.base_cible === a.base_cible);
+  const premier = fichiers.find(x => x.apercu && !x.erreur && x.apercu.dossier === a.dossier && x.apercu.base_cible === a.base_cible);
   let t = a.cas_existant || premier !== e ? 'complète le cas' : '<b>crée le cas</b>';
-  if (a.deja_importe) t += ` · <span class="remplace">remplace l'import du ${esc((a.deja_importe || '').slice(0, 10))}</span>`;
+  if (a.suivant) t = `remplacé dans le lot par ${esc(a.suivant)}`;
+  t += a.alertes.map(x => `<div class="alerte">⚠ ${esc(x)}</div>`).join('');
+  if (a.diff_lot) t += detail(`vs ${a.diff_lot.avec} : ${ETATS[a.diff_lot.etat]}`, a.diff_lot.champs, a.diff_lot.cliches);
+  if (a.diff_base) t += detail(`vs import du ${(a.deja_importe || '').slice(0, 10)} : ${ETATS[a.diff_base.etat]}`,
+                               a.diff_base.champs, a.diff_base.cliches);
+  if (a.pertes?.length) t += detail('Saisie Luminarium modifiée', a.pertes);
   return t;
+}
+
+function celluleDossier(e, i) {
+  const a = e.apercu;
+  if (!a || e.etat || !(a.candidats.length || e.choix)) return esc(cible(e));
+  return `<input class="numero" data-numero="${i}" list="cand${i}" value="${esc(e.choix || a.dossier)}"
+            title="Numéro de dossier à retenir"><datalist id="cand${i}">`
+    + a.candidats.map(c => `<option value="${esc(c)}">`).join('') + '</datalist>'
+    + (e.choix ? '' : `<button data-valider="${i}" title="Retenir ce numéro">✓</button>`);
 }
 
 function afficher() {
   $('apercu').hidden = $('actions').hidden = !fichiers.length;
   $('lignes').innerHTML = fichiers.map((e, i) => `
     <tr class="${e.erreur ? 'erreur' : ''}">
-      <td><input type="checkbox" data-i="${i}" ${e.erreur || e.etat ? 'disabled' : ''} ${!e.erreur && e.coche !== false ? 'checked' : ''}></td>
-      <td>${esc(e.f.name)}</td><td>${esc(e.dossier)}</td><td>${esc(e.module)}</td>
+      <td><input type="checkbox" data-i="${i}" ${e.erreur || e.etat ? 'disabled' : ''} ${!e.erreur && e.coche ? 'checked' : ''}></td>
+      <td>${esc(e.f.name)}</td><td>${celluleDossier(e, i)}</td><td>${esc(e.module)}</td>
       <td class="${e.apercu?.base_cible === 'placenta' ? 'base-placenta' : ''}">${esc(e.apercu?.base_cible === 'placenta' ? 'Placenta' : e.apercu ? 'Fœtus' : '')}</td>
       <td class="action">${action(e)}</td><td>${e.cliches ?? ''}</td><td>${taille(e.f.size)}</td>
       <td class="${e.etat?.ok ? 'etat-ok' : 'etat-ko'}">${esc(e.etat?.texte || '')}</td>
     </tr>`).join('');
   const choisis = selection();
-  const dossiers = new Set(choisis.map(e => e.dossier));
-  const nouveaux = new Set(choisis.filter(e => !e.apercu.cas_existant).map(e => e.apercu.base_cible + e.dossier));
+  const dossiers = new Set(choisis.map(cible));
+  const nouveaux = new Set(choisis.filter(e => !e.apercu.cas_existant).map(e => e.apercu.base_cible + cible(e)));
   const remplacements = choisis.filter(e => e.apercu.deja_importe).length;
+  const aTrancher = fichiers.filter(e => !e.erreur && !e.etat && e.apercu?.conseil === 'choisir').length;
   const erreurs = fichiers.filter(e => e.erreur).length;
   $('resume').innerHTML = `<b>${choisis.length}</b> fichier(s) à importer · <b>${dossiers.size}</b> dossier(s) · `
     + `<b>${nouveaux.size}</b> cas créé(s) · <b>${remplacements}</b> remplacement(s)`
+    + (aTrancher ? ` · <span class="alerte">${aTrancher} à trancher</span>` : '')
     + (erreurs ? ` · <span class="etat-ko">${erreurs} fichier(s) refusé(s)</span>` : '');
   $('importer').disabled = !choisis.length;
   $('importer').textContent = `Confirmer l'import de ${choisis.length} fichier(s)`;
 }
 
-const selection = () => fichiers.filter(e => !e.erreur && !e.etat && e.coche !== false);
+const selection = () => fichiers.filter(e => !e.erreur && !e.etat && e.coche);
 
 $('lignes').addEventListener('change', (ev) => {
   const i = ev.target.dataset.i;
   if (i !== undefined) { fichiers[i].coche = ev.target.checked; afficher(); }
+  const n = ev.target.dataset.numero;
+  if (n !== undefined) { fichiers[n].choix = ev.target.value.trim().toUpperCase(); examiner(); }
+});
+$('lignes').addEventListener('click', (ev) => {
+  const n = ev.target.dataset.valider;
+  if (n === undefined) return;
+  fichiers[n].choix = document.querySelector(`input[data-numero="${n}"]`).value.trim().toUpperCase();
+  examiner();
 });
 $('tous').addEventListener('change', (ev) => {
-  fichiers.forEach(e => { if (!e.erreur && !e.etat) e.coche = ev.target.checked; });
+  // « Tout cocher » ne coche que ce qui est sans réserve ; le reste se coche un par un.
+  fichiers.forEach(e => { if (!e.erreur && !e.etat) e.coche = ev.target.checked && e.apercu?.conseil === 'importer'; });
   afficher();
 });
 
@@ -180,6 +246,7 @@ $('importer').addEventListener('click', async () => {
     $('progTexte').textContent = `${i + 1} / ${lot.length} — ${e.f.name}`;
     const fd = new FormData();
     fd.append('fichier', e.f);
+    if (e.choix || e.apercu.candidats.length) fd.append('dossier', e.choix || e.apercu.dossier);
     try {
       const r = await fetch('/admin/api/monolithe/import', {method: 'POST', body: fd});
       const d = await r.json().catch(() => ({error: `HTTP ${r.status}`}));

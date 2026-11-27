@@ -145,7 +145,8 @@ class DatabaseManager:
         """Récupère tous les modules d'un cas."""
         with self.connect() as conn:
             rows = conn.execute(
-                f"SELECT module_name, data_json, updated_at FROM {self.modules_table} WHERE case_id = ?",
+                f"SELECT module_name, data_json, updated_at FROM {self.modules_table} WHERE case_id = ?"
+                " AND module_name NOT LIKE '%\\_precedents' ESCAPE '\\'",   # versions remplacées : jamais dans un CR
                 (case_id,),
             ).fetchall()
             return {

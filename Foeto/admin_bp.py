@@ -560,6 +560,21 @@ def api_lames_dashboard():
         conn.close()
         return jsonify(result)
 
+    # racines de stockage : lames.db (table config) est la source de vérité, comme Lumi/slide_roots.py
+    roots = {"hot_root": "/media/toshiba1/hot", "cold_root": "/media/toshiba2/cold_storage"}   # filets seulement
+    try:
+        roots.update({k: v for k, v in conn.execute(
+            "SELECT key, value FROM config WHERE key IN ('hot_root', 'cold_root')").fetchall() if v})
+    except Exception:
+        pass
+
+    def _chemin_absolu(r):
+        ch = r["chemin"] or ""
+        if not ch or ch.startswith("/"):
+            return ch or None
+        base = (r["cold_root"] or roots["cold_root"]) if r["storage"] == "cold" else roots["hot_root"]
+        return str(Path(base) / ch)
+
     cases_seen = set()
     slides_map = {}
     for r in rows:
@@ -576,7 +591,7 @@ def api_lames_dashboard():
             "diag_count": 0,
             "annot_count": 0,
             "embed_count": 0,
-            "full_path": None,
+            "full_path": _chemin_absolu(r),     # ouvrir dans le viewer même une lame pas encore enregistrée
         }
 
     result["stats"]["total"] = len(slides_map)

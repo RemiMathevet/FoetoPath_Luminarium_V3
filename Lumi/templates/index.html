@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/openseadragon/4.1.1/openseadragon.min.js"></script>
-    <link rel="stylesheet" href="static/viewer.css?v=sp1">
+    <link rel="stylesheet" href="static/viewer.css?v=signal1">
 </head>
 <body>
 
@@ -28,6 +28,8 @@
         </svg>
         Index
     </button>
+    <button class="btn btn-signal" id="btnMacroRefaite" onclick="toggleMacroRefaite()" style="display:none"
+            title="Signaler que la macroscopie de ce cas a été refaite sur pièce fixée">Macro refaite fixée</button>
     <button class="btn btn-label" id="btnLabel" onclick="toggleLabel()" title="Afficher l'étiquette (L)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="5" width="18" height="14" rx="2"/>
@@ -296,7 +298,7 @@
             <kbd>&#8592;</kbd><kbd>&#8593;</kbd><kbd>&#8595;</kbd><kbd>&#8594;</kbd> Déplacer 90%
             &nbsp;<kbd>4</kbd><kbd>6</kbd> / <kbd>Q</kbd><kbd>D</kbd> Préc./Suiv.
             &nbsp;<kbd>7</kbd><kbd>9</kbd> Rot. 90° &nbsp;<kbd>A</kbd><kbd>E</kbd> Rot. 10° &nbsp;<kbd>X</kbd>/<kbd>+</kbd> <kbd>Y</kbd>/<kbd>-</kbd> Zoom &nbsp;<kbd>V</kbd> maintenu Dictée
-            &nbsp;<kbd>R</kbd> Reset &nbsp;<kbd>F</kbd> Plein écran &nbsp;<kbd>L</kbd> Étiquette &nbsp;<kbd>P</kbd> Peindre &nbsp;<kbd>N</kbd> Annoter &nbsp;<kbd>M</kbd> Mesurer &nbsp;<kbd>I</kbd> Affichage
+            &nbsp;<kbd>R</kbd> Reset &nbsp;<kbd>F</kbd> Plein écran &nbsp;<kbd>L</kbd> Étiquette &nbsp;<kbd>W</kbd> Détourer &nbsp;<kbd>P</kbd> Peindre &nbsp;<kbd>N</kbd> Annoter &nbsp;<kbd>M</kbd> Mesurer &nbsp;<kbd>I</kbd> Affichage
         </div>
 
         <div class="carousel-wrapper" id="carousel"></div>
@@ -329,66 +331,17 @@
                 </div>
             </div>
 
-            <!-- Placenta tissue selector (placenta mode) -->
+            <!-- Labellisation rapide : N / P en un clic ; le nom coche l'organe et ouvre sa grille sous Annoter -->
             <div class="ann-tools" id="labelPlacentaSection">
-                <div class="ann-tools-row">
-                    <span class="ann-tools-row-label">Tissu</span>
-                    <div class="tissue-selector">
-                        <button class="tissue-btn" data-tissue="cordon" onclick="labelToggleTissue('cordon', this)">Cordon</button>
-                        <button class="tissue-btn" data-tissue="membranes" onclick="labelToggleTissue('membranes', this)">Membranes</button>
-                        <button class="tissue-btn" data-tissue="parenchyme" onclick="labelToggleTissue('parenchyme', this)">Parenchyme</button>
-                    </div>
+                <div class="ann-tools-row" style="align-items:flex-start;flex-wrap:wrap;">
+                    <span class="ann-tools-row-label" style="margin-top:3px;">Tissu</span>
+                    <div class="label-rapide" id="labelRapidePlacenta"></div>
                 </div>
             </div>
-
-            <!-- Organ pills (fœtus mode) -->
             <div class="ann-tools" id="labelOrganSection" style="display:none">
                 <div class="ann-tools-row" style="align-items:flex-start;flex-wrap:wrap;">
                     <span class="ann-tools-row-label" style="margin-top:3px;">Organes</span>
-                    <div class="ann-organ-pills" id="labelOrganPills"></div>
-                </div>
-            </div>
-
-            <!-- Status toggle Normal / Patho -->
-            <div class="ann-tools" id="labelStatusSection" style="display:none">
-                <div class="ann-tools-row">
-                    <span class="ann-tools-row-label">Statut</span>
-                    <div class="label-status-group">
-                        <button class="label-status-btn normal" id="btnNormal" onclick="setOrganStatus('normal')">&#10003; Normal</button>
-                        <button class="label-status-btn patho" id="btnPatho" onclick="setOrganStatus('patho')">&#10007; Pathologique</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Signs section (visible when patho) -->
-            <div class="ann-tools" id="labelSignsSection" style="display:none">
-                <div class="ann-tools-row" style="align-items:flex-start;flex-wrap:wrap;">
-                    <span class="ann-tools-row-label" style="margin-top:3px;">Signes</span>
-                    <div class="ann-diag-tags" id="labelQuickTags"></div>
-                </div>
-                <div class="ann-tools-row">
-                    <span class="ann-tools-row-label">Patho</span>
-                    <input type="text" class="ann-input" id="labelSignSearch" placeholder="Rechercher un signe (3 lettres)..." oninput="labelSignSearchUpdate()">
-                </div>
-                <div class="ann-sign-results" id="labelSignResults"></div>
-                <div class="ann-tools-row" style="align-items:flex-start;flex-wrap:wrap;" id="labelSelectedSigns">
-                    <!-- Dynamically populated selected signs -->
-                </div>
-            </div>
-
-            <!-- Retention section (visible when fœtus + patho) -->
-            <div class="ann-tools" id="labelRetentionSection" style="display:none">
-                <div class="ann-tools-row" style="align-items:flex-start;flex-wrap:wrap;">
-                    <span class="ann-tools-row-label" style="margin-top:3px;">R&#233;tention</span>
-                    <div class="ann-diag-tags" id="labelRetentionTags"></div>
-                </div>
-            </div>
-
-            <!-- Maturation section (visible when fœtus + organ selected) -->
-            <div class="ann-tools" id="labelMaturationSection" style="display:none">
-                <div class="ann-tools-row" style="align-items:flex-start;flex-wrap:wrap;">
-                    <span class="ann-tools-row-label" style="margin-top:3px;">Maturation</span>
-                    <div class="ann-diag-tags" id="labelMaturationTags"></div>
+                    <div class="label-rapide" id="labelOrganPills"></div>
                 </div>
             </div>
 
@@ -483,6 +436,12 @@
                 <div class="ann-list-empty">Dessinez sur la lame pour annoter</div>
             </div>
 
+            <!-- Grilles de lecture (Hub_HTML/micro) : une par organe/tissu coché en Labellisation, lecture enregistrée par lame -->
+            <div class="ann-tools grille-section" id="labelGrillesSection" style="display:none">
+                <div class="grille-tabs" id="grilleTabs"></div>
+                <div class="grille-cadres" id="grilleCadres"></div>
+            </div>
+
         </div>
 
     </div>
@@ -500,7 +459,7 @@
 <div class="toast" id="toast"></div>
 <div class="drag-overlay" id="dragOverlay"></div>
 
-<script src="static/viewer.js?v=sp6"></script>
+<script src="static/viewer.js?v=litanicus1"></script>
 
 </body>
 </html>

@@ -56,7 +56,8 @@ EXAMEN MICROSCOPIQUE
 {% endfor %}{% endif %}{% if labellisation_micro_text and not composite_micro_text and not labellisation_table %}{{ labellisation_micro_text }}
 {% endif %}{% if viewer_micro_text %}Annotations viewer : {{ viewer_micro_text }}
 {% endif %}{% if micro_text %}{{ micro_text }}
-{% endif %}{% if not (composite_micro_text or labellisation_table or labellisation_micro_text or viewer_micro_text or micro_text) %}En attente.
+{% endif %}{% if dictees_micro_text %}{{ dictees_micro_text }}
+{% endif %}{% if not (composite_micro_text or labellisation_table or labellisation_micro_text or viewer_micro_text or micro_text or dictees_micro_text) %}En attente.
 {% endif %}
 
 CONCLUSION

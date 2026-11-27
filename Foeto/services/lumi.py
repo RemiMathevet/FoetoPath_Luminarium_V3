@@ -8,6 +8,7 @@ diagnoses and embeddings (ex-viewer.db tables, now fused in).
 import logging
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 import db
@@ -43,6 +44,40 @@ def _connect_readonly(path: str) -> sqlite3.Connection | None:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _plier(texte: str) -> str:
+    """Minuscules sans accents : « Médullaire » et « medullaire » se trouvent l'un l'autre."""
+    return "".join(c for c in unicodedata.normalize("NFKD", texte)
+                   if not unicodedata.combining(c)).casefold()
+
+
+def dossiers_par_notes(search: str) -> set[str]:
+    """Dossiers dont une note de lame (dictées comprises) contient `search`.
+    Base absente ou hub non initialisé : ensemble vide, la recherche garde ses autres critères."""
+    q = _plier((search or "").strip())
+    if not q:
+        return set()
+    try:
+        conn = _connect_readonly(_lames_db_path())
+    except RuntimeError:                       # foetopath.db pas initialisée (tests unitaires)
+        return set()
+    if not conn:
+        return set()
+    try:
+        rows = conn.execute("SELECT slide_id, note FROM slide_notes").fetchall()
+    except sqlite3.Error:
+        return set()
+    finally:
+        conn.close()
+    return {r["slide_id"].split("_")[0] for r in rows if r["note"] and q in _plier(r["note"])}
+
+
+def clause_notes(colonne: str, search: str) -> tuple[str, list]:
+    """Fragment « OR <colonne> IN (…) » des dossiers trouvés dans les notes de lame, à glisser
+    dans le OR d'une recherche de list_cases ; ("", []) si rien."""
+    nums = sorted(dossiers_par_notes(search))
+    return (f" OR {colonne} IN ({','.join('?' * len(nums))})", nums) if nums else ("", [])
 
 
 def _config(conn, key: str, default: str) -> str:
@@ -121,6 +156,13 @@ def get_slides_for_case(numero_dossier: str) -> dict:
     conn = _connect_readonly(_lames_db_path())
     if not conn:
         return result
+
+    try:   # posé dans le viewer à la lecture du cas
+        result["macro_refaite_fixee"] = conn.execute(
+            "SELECT 1 FROM cas_signalements WHERE cas = ? AND cle = 'macro_refaite_fixee'",
+            (numero_dossier,)).fetchone() is not None
+    except sqlite3.OperationalError:          # viewer pas encore passé sur cette base
+        pass
 
     try:
         rows = conn.execute(
@@ -384,16 +426,12 @@ def build_labellisation_micro_text(numero_dossier: str) -> str:
 
     organ_status = {}
     organ_diags = {}
-    notes = []
 
-    for sl in slides_data["slides"]:
+    for sl in slides_data["slides"]:   # les notes de lame vont dans build_dictees_micro_text
         for os_entry in sl["organ_statuses"]:
             organ = os_entry["organ"]
             if organ not in organ_status or os_entry["status"] == "patho":
                 organ_status[organ] = os_entry["status"]
-        if sl["slide_note"]:
-            lame_num = sl["nom_lame"].rsplit("_", 1)[-1]
-            notes.append(f"Lame {lame_num} : {sl['slide_note']}")
 
     if not organ_status:
         return ""
@@ -443,10 +481,6 @@ def build_labellisation_micro_text(numero_dossier: str) -> str:
         if organ not in seen:
             lines.append(f"{organ.capitalize()} : examiné.")
 
-    if notes:
-        lines.append("")
-        lines.extend(notes)
-
     return "\n".join(lines)
 
 
@@ -465,18 +499,12 @@ def build_labellisation_table(numero_dossier: str) -> list[dict]:
     organ_status = {}
     # {organ: {cr_description: set(slide_names)}}
     organ_diag_slides: dict[str, dict[str, set]] = {}
-    organ_notes: dict[str, list[str]] = {}
 
-    for sl in slides_data["slides"]:
+    for sl in slides_data["slides"]:   # les notes de lame vont dans build_dictees_micro_text
         for os_entry in sl["organ_statuses"]:
             organ = os_entry["organ"]
             if organ not in organ_status or os_entry["status"] == "patho":
                 organ_status[organ] = os_entry["status"]
-        if sl["slide_note"]:
-            for os_entry in sl["organ_statuses"]:
-                organ_notes.setdefault(os_entry["organ"], [])
-                if sl["slide_note"] not in organ_notes[os_entry["organ"]]:
-                    organ_notes[os_entry["organ"]].append(sl["slide_note"])
 
     if not organ_status:
         return []
@@ -534,10 +562,34 @@ def build_labellisation_table(numero_dossier: str) -> list[dict]:
             "statut": status,
             "findings": findings,
             "nb_lames": organ_slide_count.get(organ, 0),
-            "notes": organ_notes.get(organ, []),
+            "notes": [],   # gardé pour les gabarits utilisateur ; les notes sont dans dictees_micro_text
         })
 
     return table
+
+
+def _lignes_note(note) -> list[str]:
+    """Lignes d'une note de lame, sans l'heure des dictées (« [10:08] »)."""
+    return [x for x in (re.sub(r"^\[\d{1,2}:\d{2}\]\s*", "", l).strip() for l in (note or "").splitlines()) if x]
+
+
+def _ordre_lame(nom: str) -> list:
+    """25P1234_10_1 après 25P1234_2_1."""
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in nom.split("_")]
+
+
+def build_dictees_micro_text(numero_dossier: str) -> str:
+    """Phrases dictées et notes libres des lames du cas, brutes, une ligne par lame (« Lame 4_1 : … »),
+    pour la section micro du CR. Les ⟨whisper / omni⟩ restent : le relecteur tranche.
+    ponytail: rendu brut voulu (Rémi, 26/11) ; une réorganisation nocturne par LLM des cas dictés
+    non validés viendra par-dessus."""
+    sd = get_slides_for_case(numero_dossier)
+    out = []
+    for sl in sorted(sd["slides"], key=lambda x: _ordre_lame(x["nom_lame"])) if sd["available"] else []:
+        lignes = _lignes_note(sl["slide_note"])
+        if lignes:
+            out.append(f"Lame {sl['nom_lame'].split('_', 1)[-1]} : " + " ".join(lignes))
+    return "\n".join(out)
 
 
 _GRADE_SUFFIX = re.compile(r"\.G\d+$")

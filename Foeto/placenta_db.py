@@ -410,7 +410,8 @@ def list_cases(statut: str = None, search: str = None, assigned_to: str = None) 
     else:
         conditions.append("statut != 'supprime'")
     if search:
-        patho = _pathology_dossiers(search)
+        from services.lumi import dossiers_par_notes
+        patho = _pathology_dossiers(search) | dossiers_par_notes(search)
         if patho:
             placeholders = ",".join("?" * len(patho))
             conditions.append(

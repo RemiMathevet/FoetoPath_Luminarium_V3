@@ -91,6 +91,14 @@ def regle_de(photo_path: str) -> dict | None:
     return rg if rg and rg.get("C") else None
 
 
+def _police(lw):
+    from PIL import ImageFont
+    try:                                          # la police par défaut n'a pas les accents
+        return ImageFont.truetype("DejaVuSans-Bold.ttf", max(10, 12 * lw))
+    except OSError:
+        return ImageFont.load_default(size=max(10, 12 * lw))
+
+
 def _trace_regle(img, rg: dict, echelle: float):
     """Axes C→A et C→B, un trait par cm le long de chaque bras (long tous les 5 cm) : ils doivent
     tomber sur les cm imprimés et les bords des cases du damier si la calibration est juste."""
@@ -109,15 +117,25 @@ def _trace_regle(img, rg: dict, echelle: float):
             P = C + u * t
             d.line([tuple(P - n * demi), tuple(P + n * demi)], fill=(255, 230, 0) if t % 5 else (255, 40, 40),
                    width=lw)
+    # échelle de 5 cm posée sur le damier (début de la 1re case, regle_auto) : ses 6 traits doivent
+    # tomber sur les bords des cases (1 cm le long du bras) — correspondance visible d'un coup d'œil
+    bras = {k: (np.array(rg[k], float) * echelle - C) / rg.get(lk, 10) for k, lk in (("A", "la"), ("B", "lb"))}
+    for dm in rg.get("damier") or []:
+        S, dd = np.array(dm["debut"], float) * echelle, np.array(dm["d"], float)
+        u = max(bras.values(), key=lambda v: abs(v @ dd) / (np.hypot(*v) or 1))
+        u = dd * np.hypot(*u)                                    # 1 cm de CETTE calibration, le long du damier
+        n = np.array([-u[1], u[0]]) / (np.hypot(*u) or 1)
+        h = 0.75 * np.hypot(*u)                                 # traits plus larges que le damier (5 mm × 2)
+        d.line([tuple(S), tuple(S + 5 * u)], fill=(0, 230, 255), width=2 * lw)
+        for t in range(6):
+            P = S + u * t
+            d.line([tuple(P - n * h), tuple(P + n * h)], fill=(0, 230, 255), width=lw)
+        d.text(tuple(S + 2.5 * u + n * 1.1 * np.hypot(*u)), "5 cm", fill=(0, 200, 230), anchor="mm",
+               font=_police(lw), stroke_width=max(1, lw // 2), stroke_fill=(255, 255, 255))
     r = 3 * lw
     d.ellipse([C[0] - r, C[1] - r, C[0] + r, C[1] + r], outline=(255, 40, 40), width=lw)
-    from PIL import ImageFont
-    try:                                          # la police par défaut n'a pas les accents
-        police = ImageFont.truetype("DejaVuSans-Bold.ttf", max(10, 12 * lw))
-    except OSError:
-        police = ImageFont.load_default(size=max(10, 12 * lw))
     d.text((C[0] + 4 * lw, C[1] + 4 * lw), f"réglette {rg.get('confiance') or '?'} · traits = 1 cm",
-           fill=(255, 40, 40), font=police, stroke_width=max(1, lw // 2), stroke_fill=(255, 255, 255))
+           fill=(255, 40, 40), font=_police(lw), stroke_width=max(1, lw // 2), stroke_fill=(255, 255, 255))
 
 
 def photo_avec_masque(photo_path: str, masque: Path | None, w: int | None = None, h: int | None = None,

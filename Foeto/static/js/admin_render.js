@@ -363,6 +363,10 @@ async function renderMicroscopiePanel(c) {
     <div class="card">
         <div class="card-title"><span class="icon">&#128300;</span> Microscopie</div>`;
 
+    if (lumi?.macro_refaite_fixee) {
+        html += '<div style="border-left:3px solid var(--warning);padding:8px 14px;margin-bottom:12px"><strong>Macroscopie refaite sur pièce fixée</strong> (signalé dans le viewer)</div>';
+    }
+
     if (!lumi?.available) {
         html += `
         <div class="empty-state" style="padding:24px">

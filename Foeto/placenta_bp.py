@@ -30,6 +30,7 @@ from config import PHOTO_EXTENSIONS, SLIDE_EXTENSIONS, MIME_MAP, KNOWN_MODULES_P
 from utils.file_ops import (
     list_photos_in, list_slides_in, generate_thumbnail,
     validate_photo_path, validate_photo_key, get_photo_mime,
+    save_keeping_previous,
 )
 
 placenta_bp = Blueprint(
@@ -126,7 +127,7 @@ def _save_pwa_photos(req, case_id: int, dossier: str, module: str,
             if fobj and fobj.filename:
                 ext = Path(fobj.filename).suffix or ".jpg"
                 photo_path = photos_dir / f"{dossier}_{photo_key}{ext}"
-                fobj.save(str(photo_path))
+                save_keeping_previous(photo_path, fobj.save)
                 _persist(photo_key, photo_path.name, photo_path)
 
     for key in req.form:
@@ -144,8 +145,7 @@ def _save_pwa_photos(req, case_id: int, dossier: str, module: str,
             try:
                 img_bytes = base64.b64decode(b64_content)
                 photo_path = photos_dir / f"{dossier}_{photo_key}{ext}"
-                with open(photo_path, "wb") as f:
-                    f.write(img_bytes)
+                save_keeping_previous(photo_path, lambda p: Path(p).write_bytes(img_bytes))
                 _persist(photo_key, photo_path.name, photo_path)
             except (ValueError, OSError):
                 log.warning("Placenta: échec décodage b64 pour %s/%s", dossier, photo_key, exc_info=True)
@@ -154,7 +154,7 @@ def _save_pwa_photos(req, case_id: int, dossier: str, module: str,
         if photo_file and photo_file.filename:
             filename = photo_file.filename
             filepath = photos_dir / filename
-            photo_file.save(str(filepath))
+            save_keeping_previous(filepath, photo_file.save)
             stem = Path(filename).stem
             photo_key = stem[len(dossier) + 1:] if stem.startswith(dossier + "_") else stem
             _persist(photo_key, filename, filepath)
@@ -213,15 +213,8 @@ def api_submit():
 
     photos_dir = _get_photos_dir(dossier)
     photos_saved = _save_pwa_photos(request, case_id, dossier, module, photos_dir, submit_user)
-    if photos_saved:                       # signal à la veille macro (mesures des plaques) : jamais bloquant
-        try:
-            import urllib.request as _u
-            import db as foetopath_db
-            _u.urlopen(_u.Request(foetopath_db.get_setting("macro_veille_url", "http://127.0.0.1:5099/traiter"),
-                                  data=json.dumps({"dossier": dossier}).encode(), method="POST",
-                                  headers={"Content-Type": "application/json"}), timeout=1)
-        except Exception:
-            pass                           # veille arrêtée : le rattrapage à son démarrage s'en chargera
+    if photos_saved:
+        signaler_veille_macro(dossier)
 
     pdb.update_case(case_id, {"dossier_photos_path": str(photos_dir)}, user=submit_user)
     _save_json_to_disk(dossier, module, data)
@@ -291,6 +284,19 @@ def _count_filled(obj) -> int:
     if isinstance(obj, (int, float)):
         return 1
     return 0
+
+
+def signaler_veille_macro(dossier):
+    """Signal à la veille macro (superpixels, réglette, mesures des plaques) : jamais bloquant.
+    Appelé par la PWA et par l'import Monolithe."""
+    try:
+        import urllib.request as _u
+        import db as foetopath_db
+        _u.urlopen(_u.Request(foetopath_db.get_setting("macro_veille_url", "http://127.0.0.1:5099/traiter"),
+                              data=json.dumps({"dossier": dossier}).encode(), method="POST",
+                              headers={"Content-Type": "application/json"}), timeout=1)
+    except Exception:
+        pass                               # veille arrêtée : le rattrapage à son démarrage s'en chargera
 
 
 def _save_json_to_disk(dossier: str, module: str, data: dict):
@@ -633,6 +639,23 @@ def api_macro_auto(case_id):
         return jsonify({"error": t('errors.case_not_found')}), 404
     from services.macro_auto import get_mesures
     return jsonify(get_mesures(case["numero_dossier"]) or {})
+
+
+@placenta_bp.route("/api/cases/<int:case_id>/prelecture")
+def api_prelecture(case_id):
+    """Rapport HTML de pré-lecture (Pipeline_mrxs_blur_IA/nuit_nouvelles.py), autonome, lecture seule."""
+    import re
+    import db as foeto_db
+    case = pdb.get_case(case_id)
+    num = (case or {}).get("numero_dossier") or ""
+    if not re.fullmatch(r"[A-Za-z0-9]+", num):
+        abort(404)
+    racine = Path(foeto_db.get_setting("prelecture_dir",
+                                       str(Path.home() / "Bureau/Pipeline_mrxs_blur_IA/demo_out")))
+    f = racine / num / f"rapport_{num}.html"
+    if not f.is_file():
+        abort(404)
+    return send_file(f, mimetype="text/html")
 
 
 @placenta_bp.route("/api/lumi-counts")

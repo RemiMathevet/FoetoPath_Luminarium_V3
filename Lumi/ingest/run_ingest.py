@@ -55,6 +55,21 @@ def run(cmd: list[str]) -> None:
         sys.exit(f"[ABANDON] échec (code {r.returncode}) : {Path(cmd[1]).name}")
 
 
+def vider(src: Path) -> None:
+    """Boîte d'entrée vidée après chaque passage : ingest et importer_d4v21 DÉPLACENT, il ne reste que des
+    dossiers vides et l'index de la release (_d4v21/lames.json|lames.db), supprimé quand plus rien n'y renvoie.
+    Ce qui n'a pas été pris (lame déjà en base, nom non rattaché) reste en place."""
+    d4 = src / "_d4v21"
+    if d4.is_dir() and not any(f.is_file() for f in d4.rglob("*") if f.parent != d4):
+        for f in ("lames.json", "lames.db"):
+            (d4 / f).unlink(missing_ok=True)
+    for d in sorted((p for p in src.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        if not any(d.iterdir()):
+            d.rmdir()
+    reste = sum(1 for p in src.rglob("*") if p.is_file())
+    print(f"\n[vider] {src} : {reste} fichier(s) restant(s)" + (" — non pris, à regarder" if reste else ""))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Chaîne JOUR ingestion MRXS Lumi2.")
     ap.add_argument("src", type=Path, help="Dossier source des .mrxs")
@@ -100,6 +115,7 @@ def main() -> None:
     #     au CHU, rangés à côté des lames sous leur nom en base
     if (args.src / "_d4v21").is_dir() and nouvelles("nom_lame"):
         run([py, HERE / "importer_d4v21.py", args.src, *nouvelles("nom_lame")])
+    vider(args.src)
 
     # contrôle prospectif seulement (décision e8e404567ffa) : les lames ajoutées par CE passage
     chemins = [HOT / ch for ch in nouvelles("chemin")]

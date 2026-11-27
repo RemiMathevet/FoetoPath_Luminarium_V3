@@ -9,6 +9,7 @@
 |---|---|---|---|
 | `Foeto/` | Hub admin (cas, CR, biometrie, PWA, auth) | 5004 | Flask, SQLite, Jinja2 |
 | `Lumi/` | Viewer WSI + labellisation FOETO | 5080 | Flask, OpenSlide, OpenSeadragon |
+| `Litanicus/` | Service de dictée (viewer, PWA, imports Monolithe) : Whisper puis Qwen3-Omni, file dans dictees.db ; son propre venv `.venv` | 5092 (127.0.0.1) | Flask, faster-whisper |
 
 ## Lancement
 

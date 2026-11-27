@@ -35,9 +35,9 @@ Masse {{ _ds('masse') }} | VT {{ _ds('VT') }} | PC {{ _ds('PC') }} | pied {{ _ds
 --------------
 {% if composite_micro_text %}{{ composite_micro_text }}
 {% elif labellisation_table %}{% for row in labellisation_table %}{{ row.organe }} : {% for f in row.findings %}{{ f.text }}{% if not loop.last %} {% endif %}{% endfor %}
-{% endfor %}{% else %}En attente.
+{% endfor %}{% elif not dictees_micro_text %}En attente.
+{% endif %}{% if dictees_micro_text %}{{ dictees_micro_text }}
 {% endif %}
-
 5. EN ATTENTE / À TRACER
 ------------------------
 {% if prelevements.speciaux %}Prélèvements spéciaux : {{ prelevements.speciaux|join(", ") }}{% if prelevements.speciaux_det %} ({{ prelevements.speciaux_det }}){% endif %}{% endif %}

@@ -1,198 +1,88 @@
-# divers_bp.py — Blueprint Flask pour les cas divers (Curetage, Placenta Gémellaire)
-# Pattern identique à placenta_bp.py
+"""
+FoetoPath — Blueprint Curetages (divers.db).
 
-import json
-import logging
-import os
-import sqlite3
+Page admin /divers/ + CRUD standard (crud_factory) + lames Lumi du dossier.
+Admin fœtus = fœtus entiers expulsés ; tout ce qui est fragmentaire = curetage.
+"""
 
-from flask import Blueprint, jsonify, render_template, request
+import re
 
-from divers_db import (
-    init_table, save_cas, load_cas, list_cas, soft_delete_cas
-)
+from flask import Blueprint, jsonify, render_template, session
+
+import divers_db as ddb
+from auth_bp import make_before_request
+from config import KNOWN_MODULES_DIVERS
+from crud_factory import register_crud_routes
 from i18n import t
 
-log = logging.getLogger(__name__)
+divers_bp = Blueprint("divers", __name__, template_folder="templates", url_prefix="/divers")
 
-# Le dossier templates_divers/ est dédié à ce blueprint
-# (le dossier templates/ existant du FUSE mount n'est pas toujours accessible en écriture)
-_template_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates_divers')
-
-divers_bp = Blueprint('divers', __name__,
-                       url_prefix='/divers',
-                       template_folder=_template_dir)
+divers_bp.before_request(make_before_request(api_prefix="/divers/api/", check_mutations=True))
 
 
-# ─── Auth : protéger toutes les routes (PWA comprise : même origine, cookie de session) ─
-from auth_bp import make_before_request
-
-divers_bp.before_request(make_before_request(
-    api_prefix="/divers/api/",
-    check_mutations=False,
-))
+@divers_bp.route("/")
+def admin_curetages():
+    return render_template("admin_curetages.html")
 
 
-# ─── Initialisation ───────────────────────────────────────────────
-@divers_bp.before_app_request
-def _ensure_table():
-    """Crée la table cas_divers au premier appel (idempotent)."""
-    if not getattr(divers_bp, '_table_ready', False):
-        try:
-            init_table()
-            divers_bp._table_ready = True
-        except sqlite3.Error as e:
-            log.warning("Erreur init table cas_divers: %s", e)
+def _signer(champ):
+    def hook(data):
+        if session.get("username"):
+            data[champ] = session["username"]
+    return hook
 
 
-# ─── Pages HTML ───────────────────────────────────────────────────
-
-@divers_bp.route('/')
-def index():
-    """Page d'accueil Cas Divers — choix du template + liste des cas récents."""
-    cas_recents = []
-    try:
-        cas_recents = list_cas(limit=20)
-    except sqlite3.Error:
-        log.warning("Échec chargement cas récents", exc_info=True)
-    return render_template('divers_index.html', cas_recents=cas_recents)
+register_crud_routes(divers_bp, ddb, KNOWN_MODULES_DIVERS, hooks={
+    "prepare_create": _signer("created_by"),
+    "prepare_update": _signer("modified_by"),
+    "list_kwargs": lambda req: {"type_cas": req.args.get("type_cas")},
+})
 
 
-@divers_bp.route('/curetage')
-def curetage():
-    """Sert le formulaire curetage."""
-    return render_template('divers_curetage.html')
+def _lames(case_id):
+    case = ddb.get_case(case_id)
+    if not case:
+        return None
+    from services.lumi import get_slides_for_case
+    return get_slides_for_case(case["numero_dossier"])
 
 
-@divers_bp.route('/gemellaire')
-def gemellaire():
-    """Sert le formulaire placenta gémellaire."""
-    return render_template('divers_gemellaire.html')
+@divers_bp.route("/api/cases/<int:case_id>/lumi-slides")
+def api_lumi_slides(case_id):
+    data = _lames(case_id)
+    if data is None:
+        return jsonify({"error": t('errors.case_not_found')}), 404
+    import db as foeto_db
+    data["viewer_url"] = foeto_db.get_setting("viewer_url", "") or "/viewer"
+    return jsonify(data)
 
 
-# ─── API REST ─────────────────────────────────────────────────────
-
-@divers_bp.route('/api/save', methods=['POST'])
-def api_save():
-    """
-    Sauvegarde (insert ou update) un cas divers.
-    Body JSON attendu :
-    {
-        "type_cas": "curetage" | "gemellaire",
-        "dossier": "...",
-        "date_prel": "2025-04-05",
-        "operateur": "...",
-        "ag_sa": 22,
-        "ag_j": 3,
-        "indication": "...",
-        "etat": "frais",
-        "form_data": { ... },
-        "cr_text": "...",
-        "id": 42              // optionnel, pour update
-    }
-    Retourne : { "id": 42, "status": "ok" }
-    """
-    try:
-        data = request.get_json(force=True)
-        if not data:
-            return jsonify({"error": "JSON body requis"}), 400
-
-        # Validation type_cas
-        type_cas = data.get('type_cas', '')
-        if type_cas not in ('curetage', 'gemellaire'):
-            return jsonify({"error": f"type_cas invalide : {type_cas}"}), 400
-
-        # Sanitisation basique du form_data
-        form_data = data.get('form_data', {})
-        if isinstance(form_data, str):
-            try:
-                form_data = json.loads(form_data)
-            except json.JSONDecodeError:
-                form_data = {}
-            data['form_data'] = form_data
-
-        # Conversion types numériques
-        for field in ('ag_sa', 'ag_j'):
-            val = data.get(field)
-            if val is not None:
-                try:
-                    data[field] = int(val)
-                except (ValueError, TypeError):
-                    data[field] = None
-
-        cas_id = save_cas(data)
-        return jsonify({"id": cas_id, "status": "ok"})
-
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except (sqlite3.Error, OSError) as e:
-        return jsonify({"error": f"Erreur serveur : {str(e)}"}), 500
+_HEURE = re.compile(r"^\s*\[\d{1,2}:\d{2}\]\s*")
+_DIVERGENCE = re.compile(r"⟨(.*?) / (.*?)⟩")
 
 
-@divers_bp.route('/api/load/<int:cas_id>')
-def api_load(cas_id):
-    """Charge un cas existant par son id."""
-    try:
-        cas = load_cas(cas_id)
-        if cas is None:
-            return jsonify({"error": "Cas non trouvé"}), 404
-        return jsonify(cas)
-    except (sqlite3.Error, ValueError) as e:
-        return jsonify({"error": str(e)}), 500
+def texte_cr(slides):
+    """Notes de lame (dictées) mises bout à bout pour le CR : sans [hh:mm] ni nom de lame,
+    ⟨whisper / omni⟩ → omni. Une lame = un paragraphe, lames dans l'ordre bloc puis coupe."""
+    def ordre(s):
+        return [(0, int(x)) if x.isdigit() else (1, x) for x in s["nom_lame"].split("_")[1:]]
+    paras = []
+    for s in sorted(slides, key=ordre):
+        lignes = (_DIVERGENCE.sub(lambda m: "" if m[2] == "∅" else m[2], _HEURE.sub("", l))
+                  for l in (s.get("slide_note") or "").splitlines())
+        p = " ".join(" ".join(l.split()) for l in lignes if l.strip())
+        if p:
+            paras.append(p)
+    return "\n\n".join(paras)
 
 
-@divers_bp.route('/api/list')
-def api_list():
-    """
-    Liste des cas avec filtres optionnels.
-    Query params: type_cas, limit, offset
-    """
-    try:
-        type_cas = request.args.get('type_cas')
-        limit = min(int(request.args.get('limit', 50)), 200)
-        offset = int(request.args.get('offset', 0))
-
-        results = list_cas(type_cas=type_cas, limit=limit, offset=offset)
-        return jsonify({"cas": results, "count": len(results)})
-    except (sqlite3.Error, ValueError) as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@divers_bp.route('/api/delete/<int:cas_id>', methods=['POST'])
-def api_delete(cas_id):
-    """Soft-delete d'un cas."""
-    try:
-        # Vérifier que le cas existe
-        cas = load_cas(cas_id)
-        if cas is None:
-            return jsonify({"error": "Cas non trouvé"}), 404
-
-        soft_delete_cas(cas_id)
-        return jsonify({"status": "ok", "id": cas_id})
-    except (sqlite3.Error, ValueError) as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@divers_bp.route('/api/cr/<int:cas_id>', methods=['POST'])
-def api_cr(cas_id):
-    """
-    Phase 2 — Soumet le CR au pipeline LLM pour amélioration.
-    Pour la phase 1, retourne simplement le CR existant.
-    """
-    try:
-        cas = load_cas(cas_id)
-        if cas is None:
-            return jsonify({"error": "Cas non trouvé"}), 404
-
-        cr_text = cas.get('cr_text', '')
-
-        # Phase 2 : intégrer le pipeline LLM ici
-        # from llm_pipeline import process_cr
-        # cr_improved = process_cr(cr_text, cas.get('form_data', {}))
-        # return jsonify({"cr_text": cr_improved, "status": "ok"})
-
-        # Phase 1 : retourner le CR tel quel
-        return jsonify({"cr_text": cr_text, "status": "ok", "note": "Pipeline LLM non actif (Phase 1)"})
-
-    except (sqlite3.Error, ValueError) as e:
-        return jsonify({"error": str(e)}), 500
+@divers_bp.route("/api/cases/<int:case_id>/cr")
+def api_cr(case_id):
+    """Texte refait depuis les dictées + CR retouché enregistré (module cr), s'il existe."""
+    data = _lames(case_id)
+    if data is None:
+        return jsonify({"error": t('errors.case_not_found')}), 404
+    cr = ddb.get_all_modules(case_id).get("cr") or {}
+    return jsonify({"texte": texte_cr(data["slides"]),
+                    "enregistre": (cr.get("data") or {}).get("texte"),
+                    "enregistre_le": cr.get("updated_at")})

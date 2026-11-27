@@ -164,10 +164,11 @@ fetch('/auth/api/me').then(r=>r.json()).then(u=>{
                     <th onclick="_sort('annot_count')">Annot.</th>
                     <th onclick="_sort('diag_count')">Diag.</th>
                     <th onclick="_sort('embed_count')">Embed.</th>
+                    <th>Ouvrir</th>
                 </tr>
             </thead>
             <tbody id="tableBody">
-                <tr><td colspan="9" class="empty-msg">Chargement...</td></tr>
+                <tr><td colspan="10" class="empty-msg">Chargement...</td></tr>
             </tbody>
         </table>
     </div>
@@ -181,6 +182,8 @@ let _filtered = [];
 let _activeFilter = 'all';
 let _sortKey = 'nom_lame';
 let _sortAsc = true;
+let _viewerUrl = null;
+fetch('/admin/api/viewer-url').then(r => r.json()).then(d => { _viewerUrl = d.url; if (_allSlides.length) _render(); }).catch(() => {});
 
 function esc(s) {
     const d = document.createElement('div');
@@ -211,7 +214,7 @@ async function _loadDashboard() {
         _applyFilters();
     } catch (e) {
         document.getElementById('tableBody').innerHTML =
-            `<tr><td colspan="9" class="empty-msg" style="color:var(--danger)">Erreur : ${esc(e.message)}</td></tr>`;
+            `<tr><td colspan="10" class="empty-msg" style="color:var(--danger)">Erreur : ${esc(e.message)}</td></tr>`;
     }
 }
 
@@ -265,7 +268,7 @@ function _render() {
     document.getElementById('countBadge').textContent = _filtered.length + ' / ' + _allSlides.length;
 
     if (!_filtered.length) {
-        tbody.innerHTML = '<tr><td colspan="9" class="empty-msg">Aucune lame correspondante</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="10" class="empty-msg">Aucune lame correspondante</td></tr>';
         return;
     }
 
@@ -281,6 +284,10 @@ function _render() {
             ? `<span class="badge badge-tissue">${esc(sl.tissue_type)}</span>`
             : '<span class="badge badge-no">-</span>';
         const size = sl.taille_mo ? sl.taille_mo.toFixed(0) + ' Mo' : '-';
+        const dossier = sl.full_path ? sl.full_path.replace(/\/[^/]+$/, '') : '';
+        const lien = (_viewerUrl && sl.full_path)
+            ? `<a href="${esc(_viewerUrl + '/?root=' + encodeURIComponent(dossier) + '&slide=' + encodeURIComponent(sl.full_path))}" target="_blank" rel="noopener">ouvrir</a>`
+            : '<span class="badge badge-no">-</span>';
 
         html += `<tr>
             <td style="font-family:var(--mono);font-size:12px">${esc(sl.nom_lame)}</td>
@@ -292,6 +299,7 @@ function _render() {
             <td style="text-align:center">${sl.annot_count || '-'}</td>
             <td style="text-align:center">${sl.diag_count || '-'}</td>
             <td style="text-align:center">${sl.embed_count || '-'}</td>
+            <td>${lien}</td>
         </tr>`;
     });
     tbody.innerHTML = html;

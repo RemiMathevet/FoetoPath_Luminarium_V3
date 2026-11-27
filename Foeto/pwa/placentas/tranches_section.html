@@ -439,7 +439,7 @@ function addLesion() {
         </div>
         <div>
           <label>Description</label>
-          <textarea id="lesion_desc_${n}" rows="2" placeholder="Localisation, aspect…"></textarea>
+          <textarea id="lesion_desc_${n}" data-dictee rows="2" placeholder="Localisation, aspect…"></textarea>
         </div>
       </div>
     </div>
@@ -663,6 +663,7 @@ if ('serviceWorker' in navigator) {
 </script>
 
 <script src="/static/pwa_sync.js"></script>
+<script src="/static/dictee.js" data-module="tranches_section"></script>
 <script src="/static/i18n.js"></script>
 <script>
   i18nInit(window.location.origin).then(function() { i18nApply(); }).catch(function() {});

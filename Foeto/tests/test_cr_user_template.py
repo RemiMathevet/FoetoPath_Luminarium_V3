@@ -58,3 +58,11 @@ def test_texte_composite_une_ligne_par_compartiment():
     )
     assert "<br>" in html
     assert text.count("\n") == 1
+
+
+def test_sandbox_bloque_l_acces_au_python():
+    """Bilan sécu 2026-11-06 (H1) : le source vient de l'éditeur, il ne doit pas atteindre os."""
+    import pytest
+    from jinja2.exceptions import SecurityError
+    with pytest.raises(SecurityError):
+        render_user_template("{{ cycler.__init__.__globals__.os.getpid() }}", {})

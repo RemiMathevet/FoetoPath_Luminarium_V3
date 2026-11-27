@@ -308,13 +308,22 @@ RECURRENT_TREATABLE = {
 }
 
 
-def build_viewer_conclusion_items(ann_data: dict) -> str:
+class _Lignes(list):
+    """Lignes de conclusion : {% for %} les parcourt une à une, {{ }} les affiche jointes
+    (gabarits utilisateur en base qui écrivent {{ viewer_conclusion_items }})."""
+    def __str__(self):
+        return "\n".join(self)
+
+
+def build_viewer_conclusion_items(ann_data: dict) -> list[str]:
     """Build synthetic conclusion lines from viewer diagnoses and annotations.
 
     Graded families (chorio, rif, vue): keep only max grade across all tissues.
     Standalone diagnoses: one line each.
     Annotations mapped via ANN_CLASS_TO_DIAG_KEY contribute to found keys.
-    Ends with 'Absence de :' for recurrent treatable pathologies not found.
+    Ends with 'Absence de :' for recurrent treatable pathologies not found —
+    only when something was read on the slides (no microscopy, no « Absence de »).
+    Returns a list (it used to be a string, which the templates spelled letter by letter).
     """
     diag_by_tissue = ann_data.get("diagnoses_by_tissue", {})
     ann_by_tissue = ann_data.get("annotations_by_tissue", {})
@@ -351,7 +360,7 @@ def build_viewer_conclusion_items(ann_data: dict) -> str:
             elif mapped in STANDALONE_CONCLUSION_TEXT:
                 standalone_seen.add(mapped)
 
-    lines: list[str] = []
+    lines = _Lignes()
     for (family, grade), text in FAMILY_CONCLUSION_TEXT.items():
         if family_max.get(family) == grade:
             lines.append(text)
@@ -360,14 +369,13 @@ def build_viewer_conclusion_items(ann_data: dict) -> str:
         if key in standalone_seen:
             lines.append(STANDALONE_CONCLUSION_TEXT[key])
 
+    lu = any(diag_by_tissue.values()) or any(ann_by_tissue.values())
     absent = [label for label, keys in RECURRENT_TREATABLE.items()
               if not keys & all_diag_keys]
-    if absent:
-        lines.append("")
-        lines.append("")
+    if lu and absent:
         lines.append(f"Absence de : {', '.join(absent)}")
 
-    return "\n".join(lines)
+    return lines
 
 
 def compute_zscore(terme, masse, masse_foetale=None):
@@ -590,7 +598,7 @@ def build_cr_context(case: dict, modules: dict, viewer_annotations: dict | None 
 
         # Annotations viewer (Lumi)
         "viewer_micro_text": build_viewer_micro_text(viewer_annotations) if viewer_annotations else "",
-        "viewer_conclusion_items": build_viewer_conclusion_items(viewer_annotations) if viewer_annotations else "",
+        "viewer_conclusion_items": build_viewer_conclusion_items(viewer_annotations) if viewer_annotations else _Lignes(),
         "viewer_annotations": viewer_annotations or {},
 
         # Surfaces mesurées sur les clichés : renseigné par placenta_bp (services.macro_auto)

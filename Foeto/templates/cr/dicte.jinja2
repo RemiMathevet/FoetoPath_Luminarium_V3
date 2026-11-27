@@ -34,9 +34,9 @@ EXAMEN MICROSCOPIQUE
 {% elif labellisation_table %}{% for row in labellisation_table %}{{ row.organe }} : {% for f in row.findings %}{{ f.text }}{% if f.nb_lames > 2 %} (diffus, {{ f.nb_lames }} lames){% endif %}{% if not loop.last %} {% endif %}{% endfor %}.
 {% endfor %}{% elif labellisation_micro_text %}{{ labellisation_micro_text }}
 {% elif histo_lesions %}{{ histo_lesions|join(" ; ") }}.
-{% else %}En attente.
+{% elif not dictees_micro_text %}En attente.
+{% endif %}{% if dictees_micro_text %}{{ dictees_micro_text }}
 {% endif %}
-
 CONCLUSION
 ----------
 Fœtus de {{ terme_sa or "#" }} SA de sexe {{ "masculin" if sexe == "M" else "féminin" if sexe == "F" else "indéterminé" }}, {% if maceration and maceration.maroun_score and maceration.maroun_score > 0 %}macéré{% else %}non macéré{% endif %}, {{ trophicite|lower }}.

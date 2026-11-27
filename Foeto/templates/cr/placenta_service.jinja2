@@ -33,9 +33,9 @@ EXAMEN MICROSCOPIQUE
 {% endfor %}{% elif labellisation_micro_text %}Au microscope, {{ labellisation_micro_text }}
 {% elif viewer_micro_text %}Au microscope, {{ viewer_micro_text }}
 {% elif micro_text %}Au microscope, {{ micro_text }}
-{% else %}En attente.
-{% endif %}
-CONCLUSION
+{% elif not dictees_micro_text %}En attente.
+{% endif %}{% if dictees_micro_text %}{{ dictees_micro_text }}
+{% endif %}CONCLUSION
 ----------
 {% if zscore and zscore.trophicite and zscore.masse_ds is not none %}Placenta {{ zscore.trophicite|lower }} ({{ zscore.masse_ds }} DS){% else %}Placenta de {{ terme_sa or "#" }} SA{% endif %}{% if completude %}, galette {{ _completude(completude) }}{% endif %}.
 {% for d in (composite_conclusion_items or viewer_conclusion_items or []) %}{{ d }}

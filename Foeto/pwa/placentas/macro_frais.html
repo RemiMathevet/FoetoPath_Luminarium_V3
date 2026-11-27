@@ -464,7 +464,7 @@
       </div>
       <div class="field" style="margin-top: 10px;">
         <label>Remarques</label>
-        <textarea id="remarques_choriale" rows="2" placeholder="Texte libre…"></textarea>
+        <textarea id="remarques_choriale" data-dictee rows="2" placeholder="Texte libre…"></textarea>
       </div>
     </div>
   </div>
@@ -484,7 +484,7 @@
       </div>
       <div class="field" style="margin-top: 10px;">
         <label>Remarques</label>
-        <textarea id="remarques_basale" rows="2" placeholder="Texte libre…"></textarea>
+        <textarea id="remarques_basale" data-dictee rows="2" placeholder="Texte libre…"></textarea>
       </div>
     </div>
   </div>
@@ -538,7 +538,7 @@
       <!-- Remarques -->
       <div class="field" style="margin-top: 10px;">
         <label>Remarques cordon</label>
-        <textarea id="remarques_cordon" rows="2" placeholder="Nœuds, aspect gélatine…"></textarea>
+        <textarea id="remarques_cordon" data-dictee rows="2" placeholder="Nœuds, aspect gélatine…"></textarea>
       </div>
     </div>
   </div>
@@ -577,7 +577,7 @@
       <!-- Remarques -->
       <div class="field" style="margin-top: 10px;">
         <label>Remarques membranes</label>
-        <textarea id="remarques_membranes" rows="2" placeholder="Texte libre…"></textarea>
+        <textarea id="remarques_membranes" data-dictee rows="2" placeholder="Texte libre…"></textarea>
       </div>
     </div>
   </div>
@@ -1020,6 +1020,7 @@ if ('serviceWorker' in navigator) {
 </script>
 
 <script src="/static/pwa_sync.js"></script>
+<script src="/static/dictee.js" data-module="macro_frais"></script>
 <script src="/static/i18n.js"></script>
 <script>
   i18nInit(window.location.origin).then(function() { i18nApply(); }).catch(function() {});

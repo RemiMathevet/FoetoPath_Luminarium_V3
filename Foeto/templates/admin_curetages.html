@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FoetoPath — Admin Curetages</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/admin.css">
+<link rel="stylesheet" href="/static/themes.css">
+<script src="/static/js/tri_dossiers.js?v=1"></script>
+</head>
+<body>
+<script>
+(function(){var t=localStorage.getItem('foetopath-theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+</script>
+<nav style="height:40px;background:var(--bg2);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:4px;font-size:13px;font-family:var(--font);">
+  <a href="/" style="color:var(--text2);text-decoration:none;padding:4px 10px;border-radius:6px;">Hub</a>
+  <a href="/admin" style="color:var(--text2);text-decoration:none;padding:4px 10px;border-radius:6px;">Admin Fœtus</a>
+  <a href="/admin/placenta" style="color:var(--text2);text-decoration:none;padding:4px 10px;border-radius:6px;">Admin Placentas</a>
+  <a href="/divers/" style="color:var(--accent);text-decoration:none;padding:4px 10px;border-radius:6px;background:rgba(124,106,239,0.1);">Curetages</a>
+  <a href="/pediatrique" style="color:var(--text2);text-decoration:none;padding:4px 10px;border-radius:6px;">Pédiatrique</a>
+  <span style="flex:1"></span>
+  <span id="navUserInfo" style="color:var(--text3);font-size:12px;"></span>
+  <a href="/auth/logout" style="color:var(--text3);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:12px;">Déconnexion</a>
+</nav>
+<script>
+fetch('/auth/api/me').then(r=>r.json()).then(u=>{
+  document.getElementById('navUserInfo').textContent=`${u.display_name||u.username} (${u.role})`;
+}).catch(()=>{});
+</script>
+<div class="app" style="height:calc(100vh - 40px);">
+
+<div class="sidebar">
+    <div class="sidebar-header">
+        <div class="sidebar-brand">
+            Foeto<span>Path</span>
+            <span style="font-size:11px;color:var(--text3);font-weight:400;margin-left:auto">Curetages</span>
+        </div>
+        <div class="sidebar-search">
+            <input type="text" id="searchInput" placeholder="N° de dossier, indication, notes…" oninput="debouncedSearch()">
+            <div id="triDossiers"></div><script>document.getElementById('triDossiers').innerHTML = triDossiersSelect('renderList()');</script>
+        </div>
+    </div>
+    <div class="sidebar-actions">
+        <div class="pill active" onclick="setFilter(this,'')">Tous</div>
+        <div class="pill" onclick="setFilter(this,'en_cours')">En cours</div>
+        <div class="pill" onclick="setFilter(this,'complet')">Complets</div>
+        <div class="pill" onclick="setFilter(this,'archive')">Archives</div>
+    </div>
+    <div class="case-list" id="caseList"></div>
+    <div class="sidebar-footer">
+        <button class="btn btn-primary" style="flex:1" onclick="openModal()">Nouveau curetage</button>
+    </div>
+</div>
+
+<div class="main">
+    <div class="main-header">
+        <h2 id="mainTitle">Sélectionnez un cas</h2>
+        <div id="mainActions"></div>
+    </div>
+    <div class="main-body" id="mainBody">
+        <div class="empty-state">
+            <h3>Admin Curetages</h3>
+            <p>Tout ce qui est fragmentaire. Les fœtus entiers expulsés restent en Admin Fœtus.</p>
+        </div>
+    </div>
+</div>
+</div>
+
+<div class="modal-overlay" id="newCaseModal">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Nouveau curetage</h3>
+            <button class="btn btn-icon" onclick="closeModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-grid" id="newCaseFields"></div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn" onclick="closeModal()">Annuler</button>
+            <button class="btn btn-primary" onclick="createCase()">Créer</button>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const API = '/divers';
+const FIELDS = [   // champs de la fiche (divers_cases)
+    { id: 'numero_dossier', label: 'Numéro de dossier *' },
+    { id: 'type_prelevement', label: 'Type (IMG, FCS, IVG, môle…)' },
+    { id: 'terme_sa', label: 'Terme (SA)', type: 'number' },
+    { id: 'terme_jours', label: 'Terme (jours)', type: 'number' },
+    { id: 'statut', label: 'Statut', opts: ['en_cours', 'complet', 'archive'] },
+    { id: 'indication_examen', label: "Indication d'examen", area: true },
+    { id: 'notes', label: 'Notes', area: true },
+];
+const CLINIQUE_LABELS = { risque_t21: 'Risque T21', bhcg: 'β-hCG (MoM)', pappa: 'PAPP-A (MoM)',
+                          lcc: 'LCC (mm)', cn: 'CN (mm)' };
+let state = { cases: [], current: null, filter: '', tab: 'fiche' };
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const _v = (v, suf = '') => v != null && v !== '' ? esc(v) + suf : '—';
+
+async function api(url, opts = {}) {
+    const res = await fetch(API + url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+    return res.json();
+}
+
+function toast(msg, type = '') {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.className = 'toast visible' + (type ? ' ' + type : '');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('visible'), 4000);
+}
+
+function fieldHtml(f, val, prefix) {
+    const id = prefix + f.id;
+    if (f.opts) return `<div class="form-group"><label class="form-label">${f.label}</label><select class="form-select" id="${id}">${
+        f.opts.map(o => `<option ${val === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
+    if (f.area) return `<div class="form-group full"><label class="form-label">${f.label}</label><textarea class="form-textarea" id="${id}" rows="3">${esc(val)}</textarea></div>`;
+    return `<div class="form-group"><label class="form-label">${f.label}</label><input class="form-input" id="${id}" type="${f.type || 'text'}" value="${esc(val)}"></div>`;
+}
+
+function readFields(prefix) {
+    const d = {};
+    for (const f of FIELDS) {
+        const el = document.getElementById(prefix + f.id);
+        if (!el) continue;
+        const v = el.value.trim();
+        d[f.id] = f.type === 'number' ? (v === '' ? null : parseInt(v, 10)) : v;
+    }
+    return d;
+}
+
+// ── Liste ──
+
+let _searchTimer;
+function debouncedSearch() { clearTimeout(_searchTimer); _searchTimer = setTimeout(loadCases, 300); }
+
+function setFilter(el, f) {
+    state.filter = f;
+    document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+    el.classList.add('active');
+    loadCases();
+}
+
+async function loadCases() {
+    const params = new URLSearchParams();
+    if (state.filter) params.set('statut', state.filter);
+    const q = document.getElementById('searchInput').value.trim();
+    if (q) params.set('q', q);
+    const data = await api('/api/cases?' + params);
+    state.cases = data.cases || [];
+    renderList();
+}
+
+function renderList() {
+    const el = document.getElementById('caseList');
+    if (!state.cases.length) { el.innerHTML = '<div class="empty-state"><p>Aucun curetage</p></div>'; return; }
+    el.innerHTML = trierDossiers(state.cases).map(c => `
+        <div class="case-item ${state.current?.id === c.id ? 'active' : ''}" onclick="selectCase(${c.id})">
+            <div class="case-item-top">
+                <span class="case-number">${esc(c.numero_dossier)}</span>
+                <span class="case-badge badge-${esc(c.statut || 'en_cours')}">${esc(c.statut || 'en_cours')}</span>
+            </div>
+            <div class="case-item-bottom">
+                <span>${esc(c.type_prelevement)}${c.terme_sa ? ' · ' + esc(c.terme_sa) + ' SA' : ''}</span>
+                <span>${esc((c.indication_examen || '').substring(0, 40))}</span>
+            </div>
+        </div>`).join('');
+}
+
+// ── Fiche ──
+
+async function selectCase(id) {
+    if (state.current && id !== state.current.id && !quitterCR()) return;
+    state.current = await api('/api/cases/' + id);
+    renderDetail();
+    renderList();
+}
+
+function renderDetail() {
+    const c = state.current;
+    const clin = c.modules?.clinique?.data || {};
+    document.getElementById('mainTitle').textContent = c.numero_dossier;
+    const onglet = (id, label) => `<button class="btn btn-sm ${state.tab === id ? 'btn-primary' : ''}" onclick="setTab('${id}')">${label}</button>`;
+    document.getElementById('mainActions').innerHTML = onglet('fiche', 'Fiche') + onglet('cr', 'CR') + `
+        <button class="btn btn-sm" onclick="editCase()">Modifier</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteCase(${c.id})">Supprimer</button>`;
+    if (state.tab === 'cr') return renderCR();
+    const clinRows = Object.entries(clin).filter(([k, v]) => !k.startsWith('_') && v != null && v !== '')
+        .map(([k, v]) => `<div><span class="label">${esc(CLINIQUE_LABELS[k] || k)}</span><span>${esc(v)}</span></div>`).join('');
+    document.getElementById('mainBody').innerHTML = `
+    <div style="padding:20px;display:flex;flex-direction:column;gap:20px;">
+        <div class="card"><h4>Dossier</h4><div class="detail-grid">
+            <div><span class="label">Type</span><span>${_v(c.type_prelevement)}</span></div>
+            <div><span class="label">Terme</span><span>${_v(c.terme_sa, ' SA')}${c.terme_jours ? ' + ' + esc(c.terme_jours) + ' j' : ''}</span></div>
+            <div><span class="label">Statut</span><span>${_v(c.statut)}</span></div>
+            <div><span class="label">Créé par</span><span>${_v(c.created_by)}</span></div>
+            <div style="grid-column:1/-1"><span class="label">Indication</span><span style="white-space:pre-wrap">${_v(c.indication_examen)}</span></div>
+            ${c.notes ? `<div style="grid-column:1/-1"><span class="label">Notes</span><span style="white-space:pre-wrap">${esc(c.notes)}</span></div>` : ''}
+        </div></div>
+        ${clinRows ? `<div class="card"><h4>Clinique</h4><div class="detail-grid">${clinRows}</div></div>` : ''}
+        <div class="card"><h4>Lames</h4><div id="slides">Chargement…</div></div>
+    </div>`;
+    loadSlides(c.id);
+}
+
+function quitterCR() {   // garde : un CR modifié non enregistré ne se perd pas sans confirmation
+    if (state.crSale && !confirm('CR modifié et non enregistré : quitter quand même ?')) return false;
+    state.crSale = false;
+    return true;
+}
+window.addEventListener('beforeunload', e => { if (state.crSale) e.preventDefault(); });
+
+function setTab(t) { if (t !== state.tab && !quitterCR()) return; state.tab = t; renderDetail(); }
+
+async function renderCR() {
+    const body = document.getElementById('mainBody');
+    body.innerHTML = '<div style="padding:20px">Chargement…</div>';
+    const res = await api('/api/cases/' + state.current.id + '/cr').catch(() => ({}));
+    state.crDictees = res.texte || '';
+    state.crSale = false;
+    const saved = res.enregistre != null;
+    body.innerHTML = `
+    <div style="padding:20px;display:flex;flex-direction:column;gap:12px;">
+        <div class="card"><h4>CR</h4>
+            <textarea class="form-textarea" id="crTexte" rows="22" style="width:100%;font-size:14px;line-height:1.6"
+                placeholder="Aucune note dictée sur les lames de ce dossier." oninput="state.crSale = true; crStatut('modifié, non enregistré')">${esc(saved ? res.enregistre : state.crDictees)}</textarea>
+            <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <button class="btn btn-sm btn-primary" onclick="saveCR()">Enregistrer</button>
+                <button class="btn btn-sm" onclick="copyCR()">Copier</button>
+                <button class="btn btn-sm" onclick="crDepuisDictees()">Repartir des dictées</button>
+                <span id="crStatut" style="color:var(--text3);font-size:12px"></span>
+            </div>
+            <p style="color:var(--text3);font-size:12px;margin:8px 0 0">Dictées = notes des lames bout à bout, une lame par paragraphe, passages ⟨whisper / omni⟩ pris côté Omni.</p>
+        </div>
+    </div>`;
+    crStatut(saved ? 'enregistré le ' + new Date(res.enregistre_le).toLocaleString('fr-FR')
+                   : 'texte des dictées, non enregistré');
+}
+
+function crStatut(txt) { const el = document.getElementById('crStatut'); if (el) el.textContent = txt; }
+
+async function saveCR() {
+    const res = await api('/api/cases/' + state.current.id + '/modules/cr', {
+        method: 'PUT', body: JSON.stringify({ texte: document.getElementById('crTexte').value }) });
+    if (res.error) { toast(res.error, 'error'); return; }
+    state.crSale = false;
+    crStatut('enregistré le ' + new Date().toLocaleString('fr-FR'));
+    toast('CR enregistré');
+}
+
+function crDepuisDictees() {
+    const ta = document.getElementById('crTexte');
+    if (ta.value !== state.crDictees && !confirm('Remplacer le texte affiché par celui des dictées ? (rien n\'est perdu tant que vous n\'enregistrez pas)')) return;
+    ta.value = state.crDictees;
+    state.crSale = true;
+    crStatut('texte des dictées, non enregistré');
+}
+
+function copyCR() {
+    navigator.clipboard.writeText(document.getElementById('crTexte').value).then(() => toast('Copié'));
+}
+
+async function loadSlides(id) {
+    const lumi = await api('/api/cases/' + id + '/lumi-slides').catch(() => null);
+    const el = document.getElementById('slides');
+    if (!el) return;
+    if (!lumi?.available) { el.innerHTML = '<span style="color:var(--text3)">Aucune lame de ce dossier dans Luminarium.</span>'; return; }
+    const viewer = lumi.viewer_url || '';
+    const folder = p => p ? p.replace(/\/[^/]+$/, '') : '';
+    const first = folder(lumi.slides[0]?.full_path);
+    let html = viewer && first
+        ? `<div style="margin-bottom:12px"><a class="btn btn-sm btn-primary" target="_blank" href="${esc(viewer + '/?root=' + encodeURIComponent(first))}">Ouvrir le viewer (${lumi.slides.length} lames)</a></div>` : '';
+    html += lumi.slides.map(s => {
+        const link = viewer && s.full_path ? viewer + '/?root=' + encodeURIComponent(folder(s.full_path)) + '&slide=' + encodeURIComponent(s.full_path) : '';
+        const thumb = s.full_path ? '/admin/api/slide-thumbnail?path=' + encodeURIComponent(s.full_path) + '&w=160&h=110' : '';
+        return `<div class="slide-row">
+            ${thumb ? `<a ${link ? `href="${esc(link)}" target="_blank"` : ''}><img src="${esc(thumb)}" loading="lazy" alt=""></a>` : '<div></div>'}
+            <div><div class="slide-name">${esc(s.nom_lame)}${s.tissue_type ? ` <span class="tag">${esc(s.tissue_type)}</span>` : ''}</div>
+            <div class="slide-note">${s.slide_note ? esc(s.slide_note) : '<span style="color:var(--text3)">pas de note</span>'}</div></div>
+        </div>`;
+    }).join('');
+    el.innerHTML = html;
+}
+
+function editCase() {
+    const c = state.current;
+    const clin = c.modules?.clinique?.data || {};
+    const clinFields = Object.keys(clin).filter(k => !k.startsWith('_'))
+        .map(k => `<div class="form-group"><label class="form-label">${esc(CLINIQUE_LABELS[k] || k)}</label><input class="form-input" data-clin="${esc(k)}" value="${esc(clin[k])}"></div>`).join('');
+    document.getElementById('mainBody').innerHTML = `
+    <div style="padding:20px;">
+        <div class="form-grid">${FIELDS.map(f => fieldHtml(f, c[f.id], 'e_')).join('')}</div>
+        ${clinFields ? `<h5 style="color:var(--text3);margin:16px 0 8px">Clinique</h5><div class="form-grid">${clinFields}</div>` : ''}
+        <div style="margin-top:16px;display:flex;gap:8px;">
+            <button class="btn btn-primary" onclick="saveCase()">Enregistrer</button>
+            <button class="btn" onclick="renderDetail()">Annuler</button>
+        </div>
+    </div>`;
+}
+
+async function saveCase() {
+    const c = state.current;
+    const res = await api('/api/cases/' + c.id, { method: 'PUT', body: JSON.stringify(readFields('e_')) });
+    if (res.error) { toast(res.error, 'error'); return; }
+    const inputs = document.querySelectorAll('[data-clin]');
+    if (inputs.length) {
+        const clin = { ...(c.modules?.clinique?.data || {}) };
+        inputs.forEach(i => clin[i.dataset.clin] = i.value.trim() || null);
+        await api('/api/cases/' + c.id + '/modules/clinique', { method: 'PUT', body: JSON.stringify(clin) });
+    }
+    toast('Enregistré');
+    await selectCase(c.id);
+    loadCases();
+}
+
+function openModal() {
+    document.getElementById('newCaseFields').innerHTML = FIELDS.filter(f => f.id !== 'statut' && f.id !== 'notes')
+        .map(f => fieldHtml(f, '', 'n_')).join('');
+    document.getElementById('newCaseModal').classList.add('visible');
+}
+function closeModal() { document.getElementById('newCaseModal').classList.remove('visible'); }
+
+async function createCase() {
+    const d = readFields('n_');
+    if (!d.numero_dossier) { toast('Numéro de dossier requis', 'error'); return; }
+    d.type_cas = 'curetage';
+    const res = await api('/api/cases', { method: 'POST', body: JSON.stringify(d) });
+    if (res.error) { toast(res.error, 'error'); return; }
+    closeModal();
+    toast(res.merged ? 'Dossier déjà présent : complété' : 'Curetage créé');
+    await loadCases();
+    selectCase(res.id);
+}
+
+async function deleteCase(id) {
+    if (!confirm('Supprimer ce curetage ?')) return;
+    const res = await api('/api/cases/' + id, { method: 'DELETE' });
+    if (res.error) { toast(res.error, 'error'); return; }
+    state.current = null;
+    toast('Supprimé');
+    loadCases();
+    document.getElementById('mainTitle').textContent = 'Sélectionnez un cas';
+    document.getElementById('mainActions').innerHTML = '';
+    document.getElementById('mainBody').innerHTML = '<div class="empty-state"><p>Sélectionnez un cas</p></div>';
+}
+
+loadCases();
+</script>
+
+<style>
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.detail-grid > div { display: flex; flex-direction: column; gap: 2px; }
+.detail-grid .label { font-size: 11px; color: var(--text3); text-transform: uppercase; letter-spacing: 0.5px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+.card h4 { margin: 0 0 12px; font-size: 14px; color: var(--accent); }
+.tag { display: inline-block; padding: 1px 6px; background: var(--accent-dim); color: var(--accent); border-radius: 4px; font-size: 11px; }
+.slide-row { display: grid; grid-template-columns: 160px 1fr; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.slide-row img { width: 160px; height: 110px; object-fit: cover; border-radius: 4px; background: var(--bg2); }
+.slide-name { font-family: 'JetBrains Mono', monospace; font-size: 13px; margin-bottom: 4px; }
+.slide-note { font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+</style>
+</body>
+</html>

@@ -34,3 +34,6 @@ Foeto/tests/test_output_v*.json
 
 # sauvegarde du viewer avant le chantier superpixels (31/07)
 Lumi_preSLIC/
+
+# Litanicus : son venv se refait depuis Litanicus/requirements.txt
+Litanicus/.venv/

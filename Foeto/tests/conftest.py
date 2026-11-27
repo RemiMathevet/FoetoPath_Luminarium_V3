@@ -59,13 +59,11 @@ def placenta_db_ready(tmp_data_dir):
 
 @pytest.fixture()
 def divers_db_ready(tmp_data_dir):
-    """Initialise la table cas_divers dans un répertoire temporaire."""
-    import db
+    """Initialise divers.db (curetages) dans un répertoire temporaire."""
     import divers_db
-    db.init_db(tmp_data_dir)
-    divers_db.init_table()
+    divers_db.init_db(tmp_data_dir)
     yield divers_db
-    db._mgr._db_path = None
+    divers_db._mgr._db_path = None
 
 
 # ── Audit DB ────────────────────────────────────────────────────────────────
@@ -91,11 +89,13 @@ def flask_app(tmp_data_dir):
     import auth_db
     import db as foetopath_db
     import placenta_db
+    import divers_db
     import audit as audit_mod
 
     auth_db.init_db(tmp_data_dir)
     foetopath_db.init_db(tmp_data_dir)
     placenta_db.init_db(tmp_data_dir)
+    divers_db.init_db(tmp_data_dir)
     audit_mod.init_db(tmp_data_dir)
 
     app = Flask(
@@ -114,10 +114,12 @@ def flask_app(tmp_data_dir):
     from auth_bp import auth_bp
     from admin_bp import admin_bp
     from placenta_bp import placenta_bp
+    from divers_bp import divers_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(placenta_bp)
+    app.register_blueprint(divers_bp)
 
     @app.route("/")
     def hub():
@@ -128,6 +130,7 @@ def flask_app(tmp_data_dir):
     auth_db._db_path = None
     foetopath_db._mgr._db_path = None
     placenta_db._mgr._db_path = None
+    divers_db._mgr._db_path = None
     audit_mod._db_path = None
 
 

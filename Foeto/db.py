@@ -966,12 +966,14 @@ def list_cases(statut: str = None, search: str = None) -> list[dict]:
             clauses.append("hc.status = ?")
             params.append(hub_status)
         if search:
+            from services.lumi import clause_notes
+            notes_sql, notes = clause_notes("hc.hub_case_number", search)
             clauses.append(
                 "(hc.hub_case_number LIKE ? OR i.mother_name LIKE ? "
-                "OR hc.case_id_externe LIKE ? OR hc.indication_examen LIKE ?)"
+                "OR hc.case_id_externe LIKE ? OR hc.indication_examen LIKE ?" + notes_sql + ")"
             )
             like = f"%{search}%"
-            params.extend([like, like, like, like])
+            params.extend([like, like, like, like, *notes])
 
         query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY i.updated_at DESC"
@@ -1022,7 +1024,8 @@ def get_module_data(case_id: int, module_name: str) -> Optional[dict]:
 def get_all_modules(case_id: int) -> dict[str, dict]:
     with _mgr.connect() as conn:
         rows = conn.execute(
-            "SELECT module_name, data_json, updated_at FROM module_data WHERE case_id = ?",
+            "SELECT module_name, data_json, updated_at FROM module_data WHERE case_id = ?"
+            " AND module_name NOT LIKE '%\\_precedents' ESCAPE '\\'",   # versions remplacées : jamais dans un CR
             (case_id,),
         ).fetchall()
         return {
@@ -1324,12 +1327,14 @@ def list_pediatric_cases(statut: str = None, search: str = None) -> list[dict]:
             clauses.append("hc.status = ?")
             params.append(hub_status)
         if search:
+            from services.lumi import clause_notes
+            notes_sql, notes = clause_notes("hc.hub_case_number", search)
             clauses.append(
                 "(hc.hub_case_number LIKE ? OR i.mother_name LIKE ? "
-                "OR hc.case_id_externe LIKE ? OR hc.indication_examen LIKE ?)"
+                "OR hc.case_id_externe LIKE ? OR hc.indication_examen LIKE ?" + notes_sql + ")"
             )
             like = f"%{search}%"
-            params.extend([like, like, like, like])
+            params.extend([like, like, like, like, *notes])
 
         query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY i.updated_at DESC"

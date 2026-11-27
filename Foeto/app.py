@@ -42,6 +42,7 @@ from placenta_bp import placenta_bp
 
 # ── Pédiatrique ──────────────────────────────────────────────────────────
 import pediatrique_db
+import divers_db
 from pediatrique_bp import pediatrique_bp
 
 # ── Authentification ─────────────────────────────────────────────────────
@@ -110,7 +111,7 @@ _CSP = {
     "connect-src": "'self'",
     "worker-src": "'self'",
     "manifest-src": "'self'",
-    "frame-ancestors": "'none'",
+    "frame-ancestors": "'self'",        # grilles de lecture en cadre dans le viewer (/viewer/grilles/)
     "base-uri": "'self'",
     "form-action": "'self'",
 }
@@ -131,7 +132,7 @@ Talisman(
     referrer_policy="no-referrer",
     permissions_policy={
         "camera": "()",
-        "microphone": "()",
+        "microphone": "(self)",         # dictée du viewer (touche V) ; aucune origine tierce
         "geolocation": "()",
     },
     session_cookie_secure=_force_https,
@@ -171,6 +172,8 @@ app.register_blueprint(feedback_bp)       # /api/feedback
 
 from viewer_proxy_bp import viewer_proxy_bp
 app.register_blueprint(viewer_proxy_bp)   # /viewer
+from dictee_bp import dictee_bp
+app.register_blueprint(dictee_bp)         # /dictee (relais vers le service de dictée)
 
 # ── i18n : injecter t() dans tous les templates Jinja2 ──────────────────
 i18n.init_app(app)
@@ -194,6 +197,8 @@ def _audit_mutations(response):
                     resource_type = "foetus"
                 elif "/placenta/api/" in path:
                     resource_type = "placenta"
+                elif "/divers/api/" in path:
+                    resource_type = "curetage"
 
                 audit.log_audit(
                     action=f"api_{action}",
@@ -442,6 +447,7 @@ if __name__ == "__main__":
     db_path = foetopath_db.init_db(data_dir)
     plac_db_path = placenta_db.init_db(data_dir)
     ped_db_path = pediatrique_db.init_db(data_dir)
+    divers_db_path = divers_db.init_db(data_dir)
     auth_db_path = auth_db.init_db(data_dir)
     audit_db_path = audit.init_db(data_dir)
 
@@ -457,6 +463,7 @@ if __name__ == "__main__":
     print(f"  DB Fœtus    : {db_path}")
     print(f"  DB Placenta : {plac_db_path}")
     print(f"  DB Pédiatr. : {ped_db_path}")
+    print(f"  DB Curetages: {divers_db_path}")
     print(f"  DB Auth     : {auth_db_path}")
     print(f"  DB Audit    : {audit_db_path}")
     viewer_port = foetopath_db.get_setting("viewer_port", "5080")

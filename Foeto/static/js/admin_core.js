@@ -62,7 +62,7 @@ function renderCaseList() {
         el.innerHTML = `<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg><h3>Aucun cas</h3></div>`;
         return;
     }
-    el.innerHTML = state.cases.map(c => {
+    el.innerHTML = trierDossiers(state.cases).map(c => {
         const isActive = state.currentCase && state.currentCase.id === c.id;
         const nom = [c.nom_mere, c.prenom_mere].filter(Boolean).join(' ') || 'Sans nom';
         const macroOk = c.macro_folders && c.macro_folders.some(f => f.photo_count > 0);

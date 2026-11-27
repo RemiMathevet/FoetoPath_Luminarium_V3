@@ -15,4 +15,5 @@ Micro :
 {% for row in labellisation_table %}  {{ row.organe }} : {% for f in row.findings %}{{ f.text }}{% if f.nb_lames > 2 %} (diffus){% endif %}{% if not loop.last %} {% endif %}{% endfor %}
 {% endfor %}{% elif micro_text %}
 Micro : {{ micro_text }}{% endif %}{% if viewer_micro_text %}
-Annotations lames : {{ viewer_micro_text }}{% endif %}
+Annotations lames : {{ viewer_micro_text }}{% endif %}{% if dictees_micro_text %}
+Dicté : {{ dictees_micro_text }}{% endif %}

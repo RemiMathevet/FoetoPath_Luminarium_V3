@@ -60,9 +60,9 @@ EXAMEN MICROSCOPIQUE
 {% elif labellisation_table %}Au microscope :
 {% for row in labellisation_table %}{{ row.organe }} : {% for f in row.findings %}{{ f.text }}{% if f.nb_lames > 2 %} (diffus, {{ f.nb_lames }} lames){% endif %}{% if not loop.last %} {% endif %}{% endfor %}
 {% endfor %}{% elif labellisation_micro_text %}Au microscope, {{ labellisation_micro_text }}
-{% else %}En attente.
-{% endif %}
-CONCLUSION
+{% elif not dictees_micro_text %}En attente.
+{% endif %}{% if dictees_micro_text %}{{ dictees_micro_text }}
+{% endif %}CONCLUSION
 ----------
 Fœtus de sexe {{ "masculin" if sexe == "M" else "féminin" if sexe == "F" else "indéterminé" }}{% if not all_anomalies %} non malformé{% endif %}{% if trophicite %} {{ trophicite|lower }}{% endif %} de développement conforme à un terme de {{ terme_sa or "#" }} SA{% if maceration and maceration.maroun_score and maceration.maroun_score > 0 %}, macéré{% if genest_retention() %} (rétention estimée {{ genest_retention() }}){% endif %}{% endif %}{% if all_anomalies or composite_conclusion_items %}, présentant :
 {% for x in all_anomalies %}      {{ x }}

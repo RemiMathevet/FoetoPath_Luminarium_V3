@@ -113,14 +113,15 @@ Note d'autopsie : {{ commentaire_autopsie }}
 {% if prelevements.dnatheque %}DNAthèque : {{ prelevements.dnatheque }}.{% endif %}
 
 Photographies numériques : {{ photos_frais|length + photos_autopsie|length }} clichés.
-{% if labellisation_table or labellisation_micro_text %}
+{% if labellisation_table or labellisation_micro_text or dictees_micro_text %}
 {{ t('cr.microscopy') }}
 -----------
 {% if labellisation_table %}
 {% for row in labellisation_table %}
 {{ row.organe }} : {% for f in row.findings %}{{ f.text }}{% if f.nb_lames > 2 %} (diffus, {{ f.nb_lames }} lames){% endif %}{% if not loop.last %} {% endif %}{% endfor %}{% if row.notes %} — Note : {{ row.notes | join('; ') }}{% endif %}
 {% endfor %}
-{% else %}{{ labellisation_micro_text }}
+{% elif labellisation_micro_text %}{{ labellisation_micro_text }}
+{% endif %}{% if dictees_micro_text %}{{ dictees_micro_text }}
 {% endif %}{% endif %}
 {{ t('cr.conclusion') }}
 ----------

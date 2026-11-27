@@ -8,11 +8,16 @@ Utilisées par admin_bp.py, placenta_bp.py et app.py pour :
   - Labelliser les photos par catégorie
 """
 
+import filecmp
 import io
+import logging
 import os
+from datetime import datetime
 from pathlib import Path
 
 from config import PHOTO_EXTENSIONS, SLIDE_EXTENSIONS, MIME_MAP
+
+log = logging.getLogger(__name__)
 
 
 # ── Listage fichiers ──────────────────────────────────────────────────────
@@ -258,3 +263,26 @@ def photo_label(suffix: str) -> str:
             return label
     # Fallback : cleanup
     return suffix.replace("_", " ").replace("photo ", "").replace("p ", "").capitalize()
+
+
+# ── Écriture des photos PWA ───────────────────────────────────────────────
+
+def save_keeping_previous(path: Path, write) -> None:
+    """Écrit la photo ; l'ancienne version, si différente, part dans photos/remplacees/.
+    Cause : un cliché pris sur le mauvais dossier écrasait l'original sans retour."""
+    prev = None
+    if path.exists():
+        stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y%m%d_%H%M%S_%f")
+        prev = path.parent / "remplacees" / f"{path.stem}_{stamp}{path.suffix}"
+        prev.parent.mkdir(exist_ok=True)
+        os.replace(path, prev)
+    try:
+        write(str(path))
+    except Exception:
+        if prev:
+            os.replace(prev, path)
+        raise
+    if prev and filecmp.cmp(prev, path, shallow=False):
+        prev.unlink()  # la PWA renvoie souvent le même cliché : rien à garder
+    elif prev:
+        log.info("Photo remplacée, ancienne gardée : %s", prev)

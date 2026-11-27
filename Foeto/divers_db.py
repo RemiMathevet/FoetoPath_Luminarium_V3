@@ -1,151 +1,154 @@
-"""Modèle de données pour les cas divers (curetage, placenta gémellaire).
+"""
+FoetoPath — Base des cas « divers » : curetages (gémellaires plus tard).
 
-Utilise la même base foetopath.db que le module principal, via db._mgr.connect()
-pour bénéficier du context manager partagé (WAL, foreign keys, auto-commit/rollback).
+Règle (Rémi, 2026-11-27) : admin fœtus = fœtus entiers expulsés ;
+tout ce qui est fragmentaire est un curetage, et vit ici.
+
+DB indépendante (divers.db), même modèle que pediatrique_db.py :
+divers_cases (une ligne par dossier) + divers_modules (un JSON par module).
+Un module non rempli n'a pas de ligne.
 """
 
-import json
 import logging
+from pathlib import Path
+from typing import Optional
 
-from db_core import _now
+from config import KNOWN_MODULES_DIVERS
+from db_core import DatabaseManager, _now, _row_to_dict
 
 log = logging.getLogger(__name__)
 
-TABLE_NAME = "cas_divers"
+_mgr = DatabaseManager(
+    db_name="divers.db",
+    cases_table="divers_cases",
+    modules_table="divers_modules",
+)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS cas_divers (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+KNOWN_MODULES = KNOWN_MODULES_DIVERS
+TYPES_CAS = ("curetage", "gemellaire")
 
-    -- Type de cas (clé de routage vers le bon template)
-    type_cas      TEXT NOT NULL CHECK(type_cas IN ('curetage', 'gemellaire')),
-
-    -- Champs communs (identiques à tous les templates)
-    dossier       TEXT,
-    date_prel     TEXT,
-    operateur     TEXT,
-    ag_sa         INTEGER,
-    ag_j          INTEGER DEFAULT 0,
-    indication    TEXT,
-    etat          TEXT DEFAULT 'frais',
-
-    -- Données spécifiques au type (tout le formulaire sérialisé)
-    form_data     TEXT NOT NULL DEFAULT '{}',
-
-    -- Compte-rendu généré
-    cr_text       TEXT,
-
-    -- Métadonnées
-    user_id       INTEGER,
-    created_at    TEXT DEFAULT (datetime('now')),
-    updated_at    TEXT DEFAULT (datetime('now')),
-
-    -- Soft delete
-    deleted       INTEGER DEFAULT 0
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS divers_cases (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero_dossier    TEXT UNIQUE NOT NULL,
+    type_cas          TEXT NOT NULL DEFAULT 'curetage'
+                      CHECK(type_cas IN ('curetage', 'gemellaire')),
+    type_prelevement  TEXT,               -- IMG, FCS, IVG, GEU, môle… (texte libre)
+    terme_sa          INTEGER,
+    terme_jours       INTEGER,
+    indication_examen TEXT,
+    statut            TEXT DEFAULT 'en_cours',
+    assigned_to       TEXT DEFAULT '',
+    notes             TEXT,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    created_by        TEXT DEFAULT '',
+    modified_by       TEXT DEFAULT ''
 );
 
-CREATE INDEX IF NOT EXISTS idx_cas_divers_type ON cas_divers(type_cas);
-CREATE INDEX IF NOT EXISTS idx_cas_divers_dossier ON cas_divers(dossier);
-CREATE INDEX IF NOT EXISTS idx_cas_divers_date ON cas_divers(created_at);
+CREATE TABLE IF NOT EXISTS divers_modules (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id     INTEGER NOT NULL REFERENCES divers_cases(id) ON DELETE CASCADE,
+    module_name TEXT NOT NULL,
+    data_json   TEXT NOT NULL DEFAULT '{}',
+    updated_at  TEXT NOT NULL,
+    modified_by TEXT DEFAULT '',
+    UNIQUE(case_id, module_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_divers_type ON divers_cases(type_cas);
 """
 
-
-def _connect():
-    """Réutilise le context manager de db._mgr (même DB foetopath.db)."""
-    import db
-    return db._connect()
+_SCALARS = ("numero_dossier", "type_cas", "type_prelevement", "terme_sa", "terme_jours",
+            "indication_examen", "statut", "assigned_to", "notes")
 
 
-def init_table():
-    with _connect() as conn:
-        conn.executescript(SCHEMA)
+def init_db(base_dir: str | Path) -> Path:
+    db_path = _mgr.set_path(base_dir)
+    with _mgr.connect() as conn:
+        conn.executescript(_SCHEMA)
+    return db_path
 
 
-def save_cas(data):
-    type_cas = data.get('type_cas', '')
-    if type_cas not in ('curetage', 'gemellaire'):
-        raise ValueError(f"type_cas invalide : {type_cas}")
+def get_db_path() -> Path:
+    return _mgr.get_db_path()
 
-    form_data = data.get('form_data', {})
-    if isinstance(form_data, dict):
-        form_data_json = json.dumps(form_data, ensure_ascii=False)
-    else:
-        form_data_json = str(form_data)
 
+# ── Cas ─────────────────────────────────────────────────────────────────
+
+def create_case(data: dict, user: str = "") -> int:
+    if not data.get("numero_dossier"):
+        raise ValueError("numero_dossier requis")
+    vals = {k: data.get(k) for k in _SCALARS}
+    vals["type_cas"] = vals["type_cas"] or "curetage"
+    vals["statut"] = vals["statut"] or "en_cours"
+    vals["assigned_to"] = vals["assigned_to"] or ""
     now = _now()
-    cas_id = data.get('id')
-
-    with _connect() as conn:
-        if cas_id:
-            conn.execute("""
-                UPDATE cas_divers SET
-                    type_cas = ?, dossier = ?, date_prel = ?, operateur = ?,
-                    ag_sa = ?, ag_j = ?, indication = ?, etat = ?,
-                    form_data = ?, cr_text = ?, updated_at = ?
-                WHERE id = ? AND deleted = 0
-            """, (
-                type_cas, data.get('dossier'), data.get('date_prel'), data.get('operateur'),
-                data.get('ag_sa'), data.get('ag_j', 0), data.get('indication'), data.get('etat', 'frais'),
-                form_data_json, data.get('cr_text'), now,
-                cas_id
-            ))
-            return cas_id
-        else:
-            cursor = conn.execute("""
-                INSERT INTO cas_divers
-                    (type_cas, dossier, date_prel, operateur, ag_sa, ag_j,
-                     indication, etat, form_data, cr_text, user_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                type_cas, data.get('dossier'), data.get('date_prel'), data.get('operateur'),
-                data.get('ag_sa'), data.get('ag_j', 0), data.get('indication'), data.get('etat', 'frais'),
-                form_data_json, data.get('cr_text'), data.get('user_id'),
-                now, now
-            ))
-            return cursor.lastrowid
+    user = user or data.get("created_by", "")
+    vals.update(created_at=now, updated_at=now, created_by=user, modified_by=user)
+    with _mgr.connect() as conn:
+        cur = conn.execute(
+            f"INSERT INTO divers_cases ({', '.join(vals)}) VALUES ({', '.join('?' * len(vals))})",
+            list(vals.values()))
+        return cur.lastrowid
 
 
-def load_cas(cas_id):
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM cas_divers WHERE id = ? AND deleted = 0", (cas_id,)
-        ).fetchone()
-        if row is None:
-            return None
-        d = dict(row)
-        if d.get('form_data'):
-            try:
-                d['form_data'] = json.loads(d['form_data'])
-            except (json.JSONDecodeError, TypeError):
-                d['form_data'] = {}
-        return d
-
-
-def list_cas(type_cas=None, limit=50, offset=0):
-    with _connect() as conn:
-        if type_cas and type_cas in ('curetage', 'gemellaire'):
-            rows = conn.execute(
-                """SELECT id, type_cas, dossier, date_prel, operateur, ag_sa, ag_j,
-                          indication, etat, created_at, updated_at
-                   FROM cas_divers WHERE deleted = 0 AND type_cas = ?
-                   ORDER BY created_at DESC LIMIT ? OFFSET ?""",
-                (type_cas, limit, offset)
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """SELECT id, type_cas, dossier, date_prel, operateur, ag_sa, ag_j,
-                          indication, etat, created_at, updated_at
-                   FROM cas_divers WHERE deleted = 0
-                   ORDER BY created_at DESC LIMIT ? OFFSET ?""",
-                (limit, offset)
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-
-def soft_delete_cas(cas_id):
-    with _connect() as conn:
-        conn.execute(
-            "UPDATE cas_divers SET deleted = 1, updated_at = ? WHERE id = ?",
-            (_now(), cas_id)
-        )
+def update_case(case_id: int, data: dict, user: str = "") -> bool:
+    sets = {k: data[k] for k in _SCALARS if k in data}
+    if not sets:
+        return False
+    sets["updated_at"] = _now()
+    user = user or data.get("modified_by", "")
+    if user:
+        sets["modified_by"] = user
+    with _mgr.connect() as conn:
+        conn.execute(f"UPDATE divers_cases SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?",
+                     [*sets.values(), case_id])
     return True
+
+
+def get_case(case_id: int) -> Optional[dict]:
+    return _mgr.get_case(case_id)
+
+
+def get_case_by_numero(numero: str) -> Optional[dict]:
+    return _mgr.get_case_by_numero(numero)
+
+
+def list_cases(statut: str = None, search: str = None, type_cas: str = None) -> list[dict]:
+    clauses, params = [], []
+    if statut:
+        clauses.append("statut = ?")
+        params.append(statut)
+    if type_cas:
+        clauses.append("type_cas = ?")
+        params.append(type_cas)
+    if search:
+        from services.lumi import clause_notes
+        notes_sql, notes = clause_notes("numero_dossier", search)
+        clauses.append("(numero_dossier LIKE ? OR indication_examen LIKE ?" + notes_sql + ")")
+        params += [f"%{search}%"] * 2 + notes
+    query = "SELECT * FROM divers_cases"
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+    with _mgr.connect() as conn:
+        return [_row_to_dict(r) for r in
+                conn.execute(query + " ORDER BY updated_at DESC", params).fetchall()]
+
+
+def delete_case(case_id: int) -> bool:
+    return _mgr.delete_case(case_id)
+
+
+# ── Modules (JSON) ──────────────────────────────────────────────────────
+
+def save_module_data(case_id: int, module_name: str, data: dict, user: str = "") -> bool:
+    return _mgr.save_module_data(case_id, module_name, data, user)
+
+
+def get_module_data(case_id: int, module_name: str) -> Optional[dict]:
+    return _mgr.get_module_data(case_id, module_name)
+
+
+def get_all_modules(case_id: int) -> dict:
+    return _mgr.get_all_modules(case_id)

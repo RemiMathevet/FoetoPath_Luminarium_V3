@@ -203,9 +203,11 @@ def list_cases(statut: str = None, search: str = None) -> list[dict]:
             clauses.append("statut = ?")
             params.append(statut)
         if search:
-            clauses.append("(numero_dossier LIKE ? OR nom_mere LIKE ?)")
+            from services.lumi import clause_notes
+            notes_sql, notes = clause_notes("numero_dossier", search)
+            clauses.append("(numero_dossier LIKE ? OR nom_mere LIKE ?" + notes_sql + ")")
             like = f"%{search}%"
-            params.extend([like, like])
+            params.extend([like, like, *notes])
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY updated_at DESC"

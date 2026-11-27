@@ -72,6 +72,8 @@ body {
     padding: 5px 10px; font-size: 12px; gap: 4px;
     display: none; align-items: center;
 }
+.btn-signal { padding: 5px 10px; font-size: 12px; color: var(--text-muted); }
+.btn-signal.active { background: var(--warning); border-color: var(--warning); color: #1a1a1a; font-weight: 700; }
 .btn-label.visible { display: inline-flex; }
 .btn-label svg { width: 14px; height: 14px; }
 .slide-meta {
@@ -853,3 +855,24 @@ kbd {
     display: inline-block; width: 8px; height: 8px; border-radius: 2px;
     margin-right: 5px; vertical-align: middle; border: 1px solid rgba(255,255,255,.2);
 }
+
+/* ── Grilles de lecture (Hub_HTML/micro) dans le panneau ─────────────── */
+.ann-panel.visible.avec-grille { width: min(600px, 100vw); }   /* un glisser de la poignée l'emporte */
+.grille-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.grille-tab { padding: 3px 10px; font-size: 11px; }
+.grille-sans { font-size: 10px; color: var(--text-muted); align-self: center; }
+.grille-cadre { display: block; width: 100%; height: calc(100vh - 250px); min-height: 420px;
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
+/* Labellisation rapide : nom (coche + ouvre la grille) | N | P */
+.label-rapide { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.lr { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    font-size: 11px; background: var(--bg-tertiary); user-select: none; }
+.lr-nom { padding: 3px 8px; cursor: pointer; color: var(--text-secondary); }
+.lr.selected .lr-nom { background: #8e44ad; color: #fff; }
+.lr.label-normal .lr-nom { background: #27ae60; color: #fff; }
+.lr.label-patho .lr-nom { background: #e74c3c; color: #fff; }
+.lr button { border: 0; border-left: 1px solid var(--border); background: none; color: var(--text-muted);
+    font: 600 11px/1 inherit; padding: 3px 7px; cursor: pointer; }
+.lr button:hover { background: var(--bg-hover); }
+.lr .lr-n.on { background: #27ae60; color: #fff; }
+.lr .lr-p.on { background: #e74c3c; color: #fff; }

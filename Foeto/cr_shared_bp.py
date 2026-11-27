@@ -188,9 +188,10 @@ def make_cr_blueprint(
 
             from services.lumi import (
                 build_labellisation_micro_text, build_labellisation_table,
-                build_composite_micro_cr,
+                build_composite_micro_cr, build_dictees_micro_text,
             )
             numero = case.get("numero_dossier", "")
+            context["dictees_micro_text"] = build_dictees_micro_text(numero)
             context["labellisation_micro_text"] = build_labellisation_micro_text(numero)
             context["labellisation_table"] = build_labellisation_table(numero)
             context["composite_micro_text"], context["composite_conclusion_items"] = \
@@ -329,9 +330,10 @@ def make_cr_blueprint(
 
         from services.lumi import (
             build_labellisation_micro_text, build_labellisation_table,
-            build_composite_micro_cr,
+            build_composite_micro_cr, build_dictees_micro_text,
         )
         numero = case.get("numero_dossier", "")
+        context["dictees_micro_text"] = build_dictees_micro_text(numero)
         context["labellisation_micro_text"] = build_labellisation_micro_text(numero)
         context["labellisation_table"] = build_labellisation_table(numero)
         context["composite_micro_text"], context["composite_conclusion_items"] = \
