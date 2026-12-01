@@ -196,7 +196,8 @@ Reste `grep -r`, la seule commande courante qui lise vraiment les fichiers, et q
 descend dans les répertoires cachés. Un `--exclude-dir` sur le nom d'appât, posé
 en alias, ferme le cas — mais un alias ne vaut que pour les shells interactifs :
 un script qui grep récursivement dans un arbre surveillé en lecture doit porter
-l'exclusion lui-même.
+l'exclusion lui-même. Ce n'est pas théorique : le premier déclenchement réel du
+canari est venu d'un `grep -r` non borné, et la chaîne a joué de bout en bout.
 
 Au déclenchement, dans l'ordre : pose du verrou, coupure de la sortie réseau,
 arrêt des unités systemd, des tunnels, des serveurs, puis mail. Le verrou d'abord
@@ -316,7 +317,8 @@ miroir public, où `publish_public.sh` refuse tout numéro réel.
 - **Release Windows de Litanicus** — sur le modèle de celle de Lumi.
 
 Fait : canari anti-rançongiciel en production (appâts posés, unité systemd
-active) ; copie hors-site tirée en lecture seule.
+active, déjà déclenché une fois en conditions réelles) ; copie hors-site tirée
+en lecture seule.
 
 ## Licence
 
