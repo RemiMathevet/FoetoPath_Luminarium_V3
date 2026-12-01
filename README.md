@@ -1,4 +1,4 @@
-# FoetoPath Luminarium V2
+# FoetoPath Luminarium
 
 Application de fœtopathologie numérique pour l'examen post-mortem fœtal et
 placentaire : gestion des dossiers, biométrie, comptes rendus, lecture de lames
@@ -6,12 +6,25 @@ virtuelles et labellisation microscopique.
 
 **Ce logiciel n'est pas un dispositif médical.** Voir [`LICENSE`](LICENSE), § 7.
 
+Ce README est le même dans les deux dépôts : **V2**, privé, qui fait référence,
+et **V3**, miroir public généré depuis V2 (voir « Miroir public » plus bas).
+
 ## Architecture
 
 ```
-Foeto/   Hub d'administration          Flask   port 5004
-Lumi/    Viewer WSI + labellisation    Flask   port 5080  (127.0.0.1)
+Foeto/       Hub d'administration          Flask   port 5004
+Lumi/        Viewer WSI + labellisation    Flask   port 5080  (127.0.0.1)
+Litanicus/   Service de dictée             Flask   port 5092  (127.0.0.1)
 ```
+
+Chaque brique s'installe seule ; on prend celle dont on a besoin.
+
+| Besoin | Brique |
+|---|---|
+| Lire et annoter des lames | **Lumi** : le viewer seul ([`Lumi/README.md`](Lumi/README.md)) |
+| Gérer les cas : biométrie, comptes rendus, PWA, et le viewer | **Luminarium** : le hub Foeto avec Lumi |
+| Saisir la macroscopie hors ligne sur un téléphone | **Monolithe** (dépôt à part) |
+| Dicter | **Litanicus** ([`Litanicus/README.md`](Litanicus/README.md)) |
 
 **Foeto** gère les cas (fœtus, placenta, pédiatrique), les biométries
 (Guihard-Costa, Maroun, Muller-Brochut), les comptes rendus (Jinja2 puis
@@ -21,14 +34,15 @@ les PWA de saisie terrain.
 **Lumi** sert les lames MRXS/NDPI via OpenSlide et OpenSeadragon, avec
 labellisation par termes FOETO, annotations géométriques et cartographe spatial.
 
-### Le viewer n'est pas exposé
+### Ni le viewer ni la dictée ne sont exposés
 
-Lumi écoute sur `127.0.0.1` et n'a pas d'authentification native. Tout accès
-externe passe par le hub, qui le proxifie sous `/viewer/*`
-(`Foeto/viewer_proxy_bp.py`) derrière `@login_required`. C'est un choix
-délibéré : l'auth vit en un seul endroit. Exposer Lumi directement (tunnel
-dédié, conteneur, bind `0.0.0.0`) casse ce modèle et impose d'ajouter une auth
-au viewer d'abord.
+Lumi et Litanicus écoutent sur `127.0.0.1` et n'ont pas d'authentification
+native. Tout accès externe passe par le hub : il proxifie le viewer sous
+`/viewer/*` (`Foeto/viewer_proxy_bp.py`) et relaie la dictée des PWA
+(`Foeto/dictee_bp.py`), derrière `@login_required`. C'est un choix délibéré :
+l'auth vit en un seul endroit. Exposer l'un des deux directement (tunnel dédié,
+conteneur, bind `0.0.0.0`) casse ce modèle et impose de lui ajouter une auth
+d'abord.
 
 Le hub consomme en retour les données du viewer (diagnostics, `organ_status`,
 annotations) pour rédiger la microscopie des comptes rendus.
@@ -52,7 +66,11 @@ pip install -r Foeto/requirements.txt -r Lumi/requirements.txt
 ```bash
 cd Foeto && python app.py --port 5004 --data-dir /chemin/vers/data
 cd Lumi  && python app.py --port 5080 --root /chemin/vers/lames
+cd Litanicus && .venv/bin/python app.py --port 5092   # facultatif, venv propre : voir son README
 ```
+
+Sans Litanicus, le hub importe quand même les saisies : les clips de dictée
+attendent son retour et sont transcrits à ce moment-là.
 
 Au premier lancement, le hub crée les bases et demande la configuration du
 compte administrateur.
@@ -76,16 +94,19 @@ Python.
 | `foetopath.db` | dossiers fœtus, biométrie, CR |
 | `placenta.db` | dossiers placenta, modules, photos |
 | `pediatrique.db` | dossiers pédiatriques |
+| `divers.db` | curetages et prélèvements hors fœtus entier |
 | `lames.db` | lames, labellisation, annotations |
+| `dictees.db` | clips de dictée et leur transcription (Litanicus) |
 | `auth.db` | comptes, rôles, secrets TOTP |
 | `audit.db` | journal d'accès et de modification |
 | `syndromes_foetaux.db` | terminologie FOETO/HPO (référence, non nominative) |
 
-Périmètre de chiffrement : les six premières, qui portent des identifiants
-(`cases.numero_dossier`, `nom_mere`, `prenom_foetus`, `bam_identity.ipp`,
-`lames.nom_lame`) ou des secrets d'authentification. `syndromes_foetaux.db` n'a
-aucune colonne identifiante et reste **en clair** : c'est de la terminologie
-publique, et c'est la seule base que le viewer ouvre.
+Périmètre de chiffrement : toutes sauf la dernière. Elles portent des
+identifiants (`cases.numero_dossier`, `nom_mere`, `prenom_foetus`,
+`bam_identity.ipp`, `divers_cases.numero_dossier`, `lames.nom_lame`,
+`clips.ref`, et le texte dicté lui-même) ou des secrets d'authentification.
+`syndromes_foetaux.db` n'a aucune colonne identifiante et reste **en clair** :
+c'est de la terminologie publique.
 
 Les connexions passent par un gestionnaire commun (`Foeto/db_core.py`,
 `Lumi/database.py`) : WAL activé, `foreign_keys=ON`. Les contraintes
@@ -95,10 +116,11 @@ les FK, sur une connexion dédiée.
 
 ### Chiffrement au repos — pas encore en place
 
-Les bases ne sont **pas chiffrées**. La confidentialité repose aujourd'hui sur
-le chiffrement du disque et les droits du système de fichiers. Le passage à
-SQLCipher est prévu avant toute diffusion hors du poste d'origine ; il est
-préparé mais pas activé (voir « Chantiers » plus bas).
+Les bases ne sont **pas chiffrées** par l'application. Tant que SQLCipher n'est
+pas activé, leur confidentialité repose entièrement sur le poste qui les
+héberge : chiffrement du disque s'il y en a un, droits du système de fichiers.
+Le passage à SQLCipher est prévu avant toute diffusion hors du poste d'origine ;
+il est préparé mais pas activé (voir « Chantiers » plus bas).
 
 Le jour du chiffrement, les **copies de sauvegarde** du répertoire de données
 (`*.backup_*.db`) devront être traitées avec les bases vives : elles contiennent
@@ -118,7 +140,12 @@ La copie à chaud d'une base SQLite se fait par `VACUUM INTO` ou
 
 Deux disques cibles vivent dans le même boîtier que la source : ils protègent
 d'une panne disque, pas d'un sinistre du poste. Seule la cible hors-site compte
-comme copie de secours.
+comme copie de secours, et c'est elle qui **tire** les données, avec un accès en
+lecture seule : le poste n'a aucun droit d'écriture chez elle, donc un
+rançongiciel qui le contrôle ne peut pas effacer cette copie.
+
+Le script de sauvegarde refuse de tourner tant que le verrou du canari existe
+(voir plus bas) : on ne réplique pas un poste peut-être chiffré.
 
 ### Canari anti-rançongiciel
 
@@ -211,11 +238,11 @@ autres services peuvent bien revenir au boot, ils ne sont joignables par personn
     --port 5004 --port 5080 --tunnels-all            # les deux unités à installer
 ```
 
-Ce que le canari ne couvre pas : le poste a les droits d'écriture sur ses propres
-cibles de sauvegarde, donc un rançongiciel peut effacer les snapshots
-directement. Seule une sauvegarde en *pull*, ou une cible en append-only, ferme
-cette porte. Et la copie hors-site n'est pas surveillée : inotify est local, il
-faudrait une sentinelle sur la machine distante.
+Ce que le canari ne couvre pas : le poste garde les droits d'écriture sur ses
+deux cibles locales, donc un rançongiciel peut y effacer les snapshots
+directement. La copie hors-site, tirée en lecture seule, est hors de sa portée,
+mais elle n'est pas surveillée : inotify est local, il faudrait une sentinelle
+sur la machine distante.
 
 #### Lever le verrou à la main
 
@@ -259,11 +286,12 @@ de restaurer quoi que ce soit.
 
 ### Miroir public
 
-Ce dépôt est **privé** et fait référence. Le miroir public est produit par
-`./publish_public.sh`, qui n'exporte que le hub et le viewer, exclut les scripts
-de recherche et `Foeto/feedback`, et **refuse de publier** si un numéro d'examen
-réel apparaît dans le périmètre. Ne jamais éditer le dépôt public à la main : il
-est écrasé à chaque publication.
+Le dépôt de référence, **V2**, est privé. Le miroir public, **V3**, est produit
+depuis V2 par `publish_public.sh` (présent dans V2 seulement), qui n'exporte que
+le hub, le viewer et le service Litanicus, exclut les scripts de recherche et
+`Foeto/feedback`, et **refuse de publier** si un numéro d'examen réel apparaît
+dans le périmètre. Ne jamais éditer V3 à la main : il est écrasé à chaque
+publication, et une correction s'y fait dans V2 puis se republie.
 
 ## Tests
 
@@ -281,14 +309,14 @@ miroir public, où `publish_public.sh` refuse tout numéro réel.
 
 ## Chantiers en cours
 
-- **SQLCipher** — regrouper les ouvertures de base derrière un point d'entrée
-  unique, condition pour n'ajouter la clé qu'à un seul endroit le jour du
-  chiffrement.
-- **Canari anti-rançongiciel** — écrit et testé (voir plus haut), pas encore
-  déployé : appâts à poser dans l'arborescence de production et unité systemd à
-  installer.
-- **Sauvegarde en pull ou cible append-only** — tant que le poste peut écrire sur
-  ses propres cibles, les snapshots restent à portée d'un rançongiciel.
+- **SQLCipher** — le hub a son point d'entrée (`Foeto/db_core.open_db`), mais
+  des ouvertures directes subsistent dans le hub, le viewer, l'ingestion et
+  Litanicus. Les regrouper toutes est la condition pour n'ajouter la clé qu'à un
+  seul endroit le jour du chiffrement.
+- **Release Windows de Litanicus** — sur le modèle de celle de Lumi.
+
+Fait : canari anti-rançongiciel en production (appâts posés, unité systemd
+active) ; copie hors-site tirée en lecture seule.
 
 ## Licence
 
