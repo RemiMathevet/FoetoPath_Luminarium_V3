@@ -11,15 +11,60 @@ SQLite communes entre foetopath.db et placenta.db :
 
 import json
 import logging
-import sqlite3
+import os
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+# Chiffrement SQLCipher facultatif. Sans FOETOPATH_DB_KEY : le sqlite3 de la
+# stdlib, rien ne change. Avec : tout le processus passe par sqlcipher3, même API,
+# mais Row et exceptions y sont d'autres classes — d'où `from db_core import
+# sqlite3` dans le hub au lieu de `import sqlite3`. Le viewer (Lumi/database.py)
+# et Litanicus portent la même logique : chaque brique s'installe seule.
+DB_KEY = os.environ.get("FOETOPATH_DB_KEY", "")
+if DB_KEY:
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", DB_KEY):
+        raise ValueError("FOETOPATH_DB_KEY : 64 caractères hexadécimaux attendus "
+                         "(clé brute de 256 bits, voir le README)")
+    from sqlcipher3 import dbapi2 as sqlite3
+else:
+    import sqlite3
 
 
 log = logging.getLogger(__name__)
+
+
+def connect(path, **kw):
+    """sqlite3.connect pour une base nominative : pose la clé si le chiffrement est activé.
+
+    Clé brute (x'…') et non phrase de passe : pas de dérivation PBKDF2 à chaque
+    ouverture, le viewer en ouvre beaucoup. Les bases non nominatives
+    (syndromes_foetaux.db) s'ouvrent avec sqlite3.connect et restent en clair.
+    """
+    conn = sqlite3.connect(path, **kw)
+    if DB_KEY:
+        conn.execute(f"PRAGMA key = \"x'{DB_KEY}'\"")
+    return conn
+
+
+def chiffrer_copie(src, dst) -> None:
+    """Écrit dans dst une copie chiffrée de la base en clair src (migration unique).
+
+    FOETOPATH_DB_KEY doit être défini. src n'est pas modifiée ; dst ne doit pas exister.
+    """
+    if not DB_KEY:
+        raise RuntimeError("FOETOPATH_DB_KEY non défini : rien à chiffrer")
+    if Path(dst).exists():
+        raise FileExistsError(dst)
+    conn = sqlite3.connect(str(src))   # sans clé : sqlcipher3 lit une base en clair
+    try:
+        conn.execute(f"ATTACH DATABASE ? AS chiffree KEY \"x'{DB_KEY}'\"", (str(dst),))
+        conn.execute("SELECT sqlcipher_export('chiffree')")
+        conn.execute("DETACH DATABASE chiffree")
+    finally:
+        conn.close()
 
 
 def _now() -> str:
@@ -33,13 +78,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
 
 
 def open_db(path, *, foreign_keys: bool = True, row_factory: bool = True):
-    """Ouvre une base du hub. Point d'entrée unique de toutes les connexions.
-
-    Le chiffrement SQLCipher se branchera ici (import du driver + PRAGMA key),
-    d'où l'intérêt de n'avoir qu'une porte. Les bases de terminologie ouvertes
-    par Lumi (syndromes_foetaux.db) ne sont pas nominatives et restent en clair.
-    """
-    conn = sqlite3.connect(str(path), timeout=10)
+    """Ouvre une base du hub (nominative, donc chiffrée si FOETOPATH_DB_KEY est défini)."""
+    conn = connect(str(path), timeout=10)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=" + ("ON" if foreign_keys else "OFF"))
     if row_factory:

@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import shutil
-import sqlite3
+from db_core import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 

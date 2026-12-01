@@ -8,3 +8,6 @@ argon2-cffi>=23.1,<26.0
 pyotp>=2.9,<3.0
 qrcode[pil]>=7.4,<9.0
 requests>=2.31,<3.0
+
+# Facultatif : chiffrement des bases (FOETOPATH_DB_KEY, voir le README racine).
+# sqlcipher3-binary>=0.6,<1.0

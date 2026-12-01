@@ -25,10 +25,12 @@ from __future__ import annotations
 
 import argparse
 import shutil
-import sqlite3
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Lumi/ : database.py
+from database import connect, sqlite3  # noqa: E402  stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 
 sys.path.insert(0, str(Path(__file__).parent))
 from check_mrxs_integrity import check_one_slide, COLUMNS as INTEGRITY_COLUMNS
@@ -156,7 +158,7 @@ def main() -> int:
 
     conn = None
     if args.db:
-        conn = sqlite3.connect(str(args.db))
+        conn = connect(str(args.db))
         conn.execute("PRAGMA journal_mode=WAL")
 
     report_rows: list[dict] = []

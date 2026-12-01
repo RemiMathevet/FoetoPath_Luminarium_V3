@@ -15,7 +15,7 @@ import csv
 import io
 import json
 import os
-import sqlite3
+from database import sqlite3  # stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 import sys
 import threading
 from collections import OrderedDict
@@ -41,7 +41,7 @@ app = Flask(__name__)
 def _check_credentials(db_path: str, username: str, password: str) -> bool:
     """Verify against hub auth.db (Argon2id, legacy sha256 fallback).
     Cached: a WSI viewer fires many tile requests/s, argon2 must run once per credential."""
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    con = db.connect(f"file:{db_path}?mode=ro", uri=True)
     row = con.execute("SELECT password, salt FROM users WHERE username=? AND active=1",
                       (username,)).fetchone()
     con.close()
@@ -361,7 +361,7 @@ LAMES_DB = Path(os.environ.get("LAMES_DB_PATH", "/media/SSDsamsung/db/lames.db")
 def _noms_ocr() -> dict:
     """{nom_lame: ancien nom} des lames renommées d'après l'étiquette (ingest/renommer_ocr.py)."""
     try:
-        with sqlite3.connect(f"file:{LAMES_DB}?mode=ro", uri=True) as c:
+        with db.connect(f"file:{LAMES_DB}?mode=ro", uri=True) as c:
             return dict(c.execute("SELECT nom_lame, nom_ocr FROM lames WHERE nom_ocr IS NOT NULL"))
     except sqlite3.Error:                       # base absente ou colonne pas encore créée
         return {}
@@ -1398,7 +1398,7 @@ def api_case_terme():
             ("foetopath.db", "SELECT pe.term_week FROM hub_case hc JOIN bam_pregnancy_end pe "
                              "ON pe.identity_id = hc.identity_id WHERE hc.hub_case_number = ?")):
         try:
-            con = sqlite3.connect(f"file:{base / fichier}?mode=ro", uri=True)
+            con = db.connect(f"file:{base / fichier}?mode=ro", uri=True)
             try:
                 row = con.execute(sql, (dossier,)).fetchone()
             finally:

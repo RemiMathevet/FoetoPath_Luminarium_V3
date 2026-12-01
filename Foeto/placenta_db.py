@@ -13,7 +13,7 @@ Utilise db_core.DatabaseManager pour les opérations communes.
 import json
 import logging
 import os
-import sqlite3
+from db_core import connect, sqlite3
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -371,7 +371,7 @@ def _pathology_dossiers(search: str) -> set[str]:
         return set()
     codes = _foeto_patho_labels()
     try:
-        conn = sqlite3.connect(f"file:{LAMES_DB_PATH}?mode=ro", uri=True)
+        conn = connect(f"file:{LAMES_DB_PATH}?mode=ro", uri=True)
         try:
             rows = conn.execute(
                 """SELECT slide_id, diagnosis FROM diagnoses

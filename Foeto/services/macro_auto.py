@@ -13,7 +13,7 @@ ce module ne la juge pas.
 import io
 import json
 import re
-import sqlite3
+from db_core import sqlite3
 from pathlib import Path
 
 import db

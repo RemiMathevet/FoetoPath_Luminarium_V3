@@ -34,11 +34,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import sqlite3
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Lumi/ : database.py
+from database import connect, sqlite3  # noqa: E402  stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 
 HERE = Path(__file__).parent
 HOT = Path(os.environ.get("LAMES_HOT_DIR", "/media/toshiba1/hot"))
@@ -88,7 +90,7 @@ def main() -> None:
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     def ids():
-        with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as c:
+        with connect(f"file:{DB}?mode=ro", uri=True) as c:
             return {i for (i,) in c.execute("SELECT id FROM lames")}
     avant = ids()
 
@@ -104,7 +106,7 @@ def main() -> None:
         return
 
     def nouvelles(col):
-        with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as c:
+        with connect(f"file:{DB}?mode=ro", uri=True) as c:
             return [v for i, v in c.execute(f"SELECT id, {col} FROM lames WHERE chemin IS NOT NULL") if i not in avant]
 
     # 2b. noms atypiques de CE passage -> nom lu sur l'étiquette

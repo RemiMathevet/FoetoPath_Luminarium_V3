@@ -7,7 +7,7 @@ diagnoses and embeddings (ex-viewer.db tables, now fused in).
 
 import logging
 import re
-import sqlite3
+from db_core import connect, sqlite3
 import unicodedata
 from pathlib import Path
 
@@ -41,7 +41,7 @@ def _like_prefix(numero_dossier: str) -> str:
 def _connect_readonly(path: str) -> sqlite3.Connection | None:
     if not path or not Path(path).is_file():
         return None
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = connect(f"file:{path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 

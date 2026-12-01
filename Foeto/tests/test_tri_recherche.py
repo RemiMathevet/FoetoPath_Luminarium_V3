@@ -2,7 +2,7 @@
 
 import json
 import shutil
-import sqlite3
+from db_core import connect, sqlite3
 import subprocess
 from pathlib import Path
 
@@ -13,7 +13,7 @@ import pytest
 def lames_notes(tmp_path, flask_app):
     import db
     p = tmp_path / "lames.db"
-    con = sqlite3.connect(p)
+    con = connect(p)
     con.execute("CREATE TABLE slide_notes (slide_id TEXT PRIMARY KEY, note TEXT NOT NULL, updated_at TEXT)")
     con.executemany("INSERT INTO slide_notes VALUES (?, ?, '')", [
         ("24P0001_4_1", "[09:49] Clusters de neuroblastes ⟨médulaires. / médullaires.⟩"),

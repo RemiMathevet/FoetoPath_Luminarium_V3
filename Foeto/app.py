@@ -392,7 +392,7 @@ FOETO_VERSION_URL = "https://data.pazuzu.uk/api/foeto/version"
 
 def _check_foeto_db_version():
     """Compare local foeto_meta version vs remote. Warn if outdated."""
-    import sqlite3
+    from db_core import sqlite3
     local_version = None
     if os.path.exists(FOETO_DB):
         try:

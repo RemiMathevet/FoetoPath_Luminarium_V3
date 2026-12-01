@@ -60,12 +60,12 @@ class TestAuthentication:
 
     def test_authenticate_migrates_legacy_hash(self, auth_db_ready):
         import hashlib
-        import sqlite3
+        from db_core import connect
         salt = "old_salt"
         password = "legacy"
         legacy_hash = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
 
-        conn = sqlite3.connect(auth_db_ready._db_path)
+        conn = connect(auth_db_ready._db_path)
         conn.execute(
             "INSERT INTO users (username, password, salt, role) VALUES (?, ?, ?, ?)",
             ("legacy_user", legacy_hash, salt, "user"),
@@ -76,7 +76,7 @@ class TestAuthentication:
         user = auth_db_ready.authenticate("legacy_user", password)
         assert user is not None
 
-        conn = sqlite3.connect(auth_db_ready._db_path)
+        conn = connect(auth_db_ready._db_path)
         row = conn.execute(
             "SELECT password, salt FROM users WHERE username = ?", ("legacy_user",)
         ).fetchone()

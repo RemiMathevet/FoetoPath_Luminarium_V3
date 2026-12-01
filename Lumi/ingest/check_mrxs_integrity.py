@@ -25,11 +25,13 @@ import argparse
 import re
 import configparser
 import os
-import sqlite3
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Lumi/ : database.py
+from database import connect, sqlite3  # noqa: E402  stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 
 __version__ = "1.0.0"
 
@@ -248,7 +250,7 @@ def find_mrxs_files(root: Path) -> list[Path]:
 
 
 def init_integrity_table(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path))
+    conn = connect(str(db_path))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS integrity_checks (

@@ -13,7 +13,7 @@ Enregistre 7 routes CRUD standard + 1 route users/list sur un blueprint :
 """
 
 import logging
-import sqlite3
+from db_core import sqlite3
 
 from flask import jsonify, request, session
 

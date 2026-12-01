@@ -6,7 +6,7 @@ dans le miroir public.
 """
 
 import json
-import sqlite3
+from db_core import connect, sqlite3
 
 import pytest
 
@@ -39,7 +39,7 @@ def lames_db(tmp_path, foetus_db_ready):
     from services import lumi
 
     path = tmp_path / "lames.db"
-    conn = sqlite3.connect(path)
+    conn = connect(path)
     conn.executescript(_LAMES_SCHEMA)
     conn.execute("INSERT INTO config VALUES ('hot_root', '/tmp/hot')")
     conn.commit()

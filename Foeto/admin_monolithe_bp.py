@@ -608,8 +608,8 @@ def _ajouter_texte_tardif(case_id, champ, texte, user):
 def rattraper_dictees(user="litanicus"):
     """Clips importés pendant une absence de Litanicus : transcrits s'il répond, texte ajouté au champ.
     Appelé à chaque import (et par importer_jsons.py --dictees). Rend le nombre de clips rattrapés."""
-    import sqlite3
-    with sqlite3.connect(pdb.get_db_path()) as con:
+    from db_core import connect
+    with connect(pdb.get_db_path()) as con:
         lignes = con.execute("""SELECT case_id FROM placenta_modules WHERE module_name='monolithe_macro_placenta'
                                  AND data_json LIKE '%"fichier"%'""").fetchall()
     n = 0

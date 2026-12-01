@@ -1,6 +1,6 @@
 """Curetages (divers.db) : base, routes CRUD, page admin."""
 
-import sqlite3
+from db_core import sqlite3
 
 import pytest
 

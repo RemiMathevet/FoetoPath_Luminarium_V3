@@ -6,3 +6,6 @@ blosc2>=2.5,<3.0
 # Lecteur MRXS maison (Rust/PyO3) — ingest + masques + integrity.
 # Build via maturin (PEP 517) au pip install. Épinglé au commit master faute de tag.
 omnissiah @ git+https://github.com/RemiMathevet/omnissiah.git@9e67853b2914
+
+# Facultatif : chiffrement des bases (FOETOPATH_DB_KEY, voir le README racine).
+# sqlcipher3-binary>=0.6,<1.0

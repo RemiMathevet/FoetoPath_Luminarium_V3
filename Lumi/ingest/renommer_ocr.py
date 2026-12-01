@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import os
 import re
-import sqlite3
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Lumi/ : database.py
+from database import connect, sqlite3  # noqa: E402  stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 
 sys.path.insert(0, str(Path.home() / "Bureau/Pipeline_mrxs_blur_IA"))
 
@@ -34,7 +36,7 @@ def nom_depuis_etiquette(texte: str) -> str | None:
 
 
 def main(noms: list[str]) -> int:
-    db = sqlite3.connect(DB)
+    db = connect(DB)
     if "nom_ocr" not in {r[1] for r in db.execute("PRAGMA table_info(lames)")}:
         db.execute("ALTER TABLE lames ADD COLUMN nom_ocr TEXT")
     hot = HOT

@@ -1,6 +1,6 @@
 """Porte unique des connexions (db_core.open_db) — cf. chantier SQLCipher."""
 
-import sqlite3
+from db_core import sqlite3
 
 from db_core import open_db
 

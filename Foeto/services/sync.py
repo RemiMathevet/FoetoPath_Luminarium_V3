@@ -4,7 +4,7 @@ Sync service: scanning and importing cases from local FoetoPath directory.
 
 import json
 import logging
-import sqlite3
+from db_core import sqlite3
 from pathlib import Path
 
 import db

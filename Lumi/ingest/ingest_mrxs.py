@@ -27,12 +27,14 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Lumi/ : database.py
+from database import connect, sqlite3  # noqa: E402  stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 
 # env-driven, défaut = registre réel (jamais le stub 0-octet de Lames/lames.db)
 DB_DEFAULT = os.environ.get("LAMES_DB_PATH", "/media/SSDsamsung/db/lames.db")
@@ -51,7 +53,7 @@ log = logging.getLogger(__name__)
 # ── database ────────────────────────────────────────────────────────────
 
 def init_db(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path))
+    conn = connect(str(db_path))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS lames (
@@ -329,7 +331,7 @@ def _check() -> None:
             "25P1234_1_1", "25P1234_1_1.mrxs", "25P1234_1_1/Data0000.dat", "25P1234_1_1/Slidedat.ini"]
         assert (lame / "mirax" / "25P1234_1_1_x28.mrxs").exists() and (lame / "heatmaps").is_dir()
         assert not (src / "25P1234_1_1.mrxs").exists() and not (lame / "Slidedat.ini").exists()
-        with sqlite3.connect(db) as c:
+        with connect(db) as c:
             assert [r for r, in c.execute("SELECT nom_lame FROM lames")] == ["25P1234_1_1"]
     print("ok")
 

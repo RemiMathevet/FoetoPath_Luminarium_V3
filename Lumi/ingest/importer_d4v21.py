@@ -19,9 +19,11 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import sqlite3
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Lumi/ : database.py
+from database import connect, sqlite3  # noqa: E402  stdlib, ou SQLCipher si FOETOPATH_DB_KEY
 
 DB = Path(os.environ.get("LAMES_DB_PATH", "/media/SSDsamsung/db/lames.db"))
 HOT = Path(os.environ.get("LAMES_HOT_DIR", "/media/toshiba1/hot"))   # comme run_ingest (pas de table config sous Windows)
@@ -62,7 +64,7 @@ def ranger(f: Path, d: Path) -> bool:
 
 
 def main(src: Path, noms: list[str]) -> None:
-    with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as c:
+    with connect(f"file:{DB}?mode=ro", uri=True) as c:
         cols = {r[1] for r in c.execute("PRAGMA table_info(lames)")}
         ocr = "nom_ocr" if "nom_ocr" in cols else "NULL"
         rows = c.execute(f"SELECT nom_lame, chemin, {ocr} FROM lames WHERE chemin IS NOT NULL").fetchall()

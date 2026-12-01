@@ -16,7 +16,7 @@ import json
 import logging
 import os
 import re
-import sqlite3
+from db_core import sqlite3
 import uuid
 from pathlib import Path
 from typing import Optional

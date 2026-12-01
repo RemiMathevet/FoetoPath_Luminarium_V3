@@ -23,7 +23,6 @@ import json
 import os
 import queue
 import re
-import sqlite3
 import threading
 import time
 import urllib.request
@@ -50,8 +49,21 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
 
 
+# Chiffrement SQLCipher facultatif de dictees.db (n° de dossier + texte dicté), même
+# logique que Foeto/db_core.py : sans FOETOPATH_DB_KEY, sqlite3 de la stdlib.
+DB_KEY = os.environ.get("FOETOPATH_DB_KEY", "")
+if DB_KEY:
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", DB_KEY):
+        raise ValueError("FOETOPATH_DB_KEY : 64 caractères hexadécimaux attendus")
+    from sqlcipher3 import dbapi2 as sqlite3
+else:
+    import sqlite3
+
+
 def _db():
     con = sqlite3.connect(DB_PATH, timeout=10)
+    if DB_KEY:
+        con.execute(f"PRAGMA key = \"x'{DB_KEY}'\"")
     con.row_factory = sqlite3.Row
     return con
 

@@ -114,18 +114,51 @@ référentielles sont déclarées en forme colonne (`REFERENCES … ON DELETE
 CASCADE`). Seule la migration legacy (`Foeto/db.py:_migrate_legacy_safe`) coupe
 les FK, sur une connexion dédiée.
 
-### Chiffrement au repos — pas encore en place
+### Chiffrement au repos — SQLCipher, facultatif
 
-Les bases ne sont **pas chiffrées** par l'application. Tant que SQLCipher n'est
-pas activé, leur confidentialité repose entièrement sur le poste qui les
-héberge : chiffrement du disque s'il y en a un, droits du système de fichiers.
-Le passage à SQLCipher est prévu avant toute diffusion hors du poste d'origine ;
-il est préparé mais pas activé (voir « Chantiers » plus bas).
+Les bases du périmètre ci-dessus peuvent être chiffrées en AES-256 avec
+SQLCipher. L'option est **désactivée par défaut** : sans clé, l'application tourne
+sur le `sqlite3` de Python, comme avant, et leur confidentialité repose
+entièrement sur le poste (chiffrement du disque s'il y en a un, droits du système
+de fichiers).
 
-Le jour du chiffrement, les **copies de sauvegarde** du répertoire de données
-(`*.backup_*.db`) devront être traitées avec les bases vives : elles contiennent
-les mêmes identifiants, et chiffrer l'originale en laissant ses copies en clair
-à côté n'apporte rien.
+Pour l'activer, dans chaque environnement (hub, viewer, Litanicus) :
+
+```bash
+pip install sqlcipher3-binary
+export FOETOPATH_DB_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
+```
+
+La clé est une clé brute de 256 bits (64 caractères hexadécimaux), pas une phrase
+de passe : SQLCipher n'a pas à la dériver à chaque ouverture, et le viewer ouvre
+beaucoup de connexions. Le hub, le viewer, les scripts d'ingestion et Litanicus
+lisent la même variable ; une clé mal formée arrête le démarrage. Une base créée
+avec la clé naît chiffrée. Une base existante se migre une fois, services
+arrêtés :
+
+```bash
+cd Foeto && python -c "import db_core; db_core.chiffrer_copie('foetopath.db', 'foetopath.chiffree.db')"
+```
+
+puis on remplace l'original par la copie, pour chaque base du périmètre
+(`lames.db` et `dictees.db` comprises). `syndromes_foetaux.db` reste en clair.
+
+À savoir avant d'activer :
+
+- **Clé perdue = bases perdues**, sauvegardes comprises. Elle se garde hors de la
+  machine, jamais à côté des bases ni dans leurs sauvegardes.
+- Le chiffrement protège les **fichiers** : disque volé, copie de sauvegarde
+  égarée, base partie par erreur. Il ne protège pas d'un programme qui tourne sous
+  le même compte que les services, puisque la clé est dans leur environnement.
+- Les copies déjà faites en clair (`*.backup_*.db`, anciens snapshots) le restent :
+  à purger ou à chiffrer avec les bases vives, sinon le chiffrement n'apporte rien.
+- L'outil `sqlite3` en ligne de commande ne lit plus les bases. La copie à chaud
+  passe par `sqlcipher3` (ou le binaire `sqlcipher`) avec la même clé.
+- Dans le code, `sqlite3` s'importe depuis `db_core` (hub) ou `database`
+  (viewer), jamais directement : avec la clé, `Row` et les exceptions viennent de
+  `sqlcipher3` et ne sont pas celles de la stdlib.
+- Les releases Windows ne l'activent pas : la clé serait sur le même PC que les
+  bases.
 
 ### Sauvegarde
 
@@ -298,7 +331,11 @@ publication, et une correction s'y fait dans V2 puis se republie.
 
 ```bash
 python -m pytest Foeto/tests -q
+FOETOPATH_DB_KEY=$(python -c "print('ab' * 32)") python -m pytest Foeto/tests -q   # bases chiffrées
 ```
+
+La suite passe dans les deux modes : avec la clé, chaque base de test est créée
+chiffrée.
 
 Couverts : schéma et migrations, auth et TOTP, permissions, rate limiter, audit,
 dossiers placenta, templates de CR. Et les quatre coutures entre composants
@@ -310,15 +347,14 @@ miroir public, où `publish_public.sh` refuse tout numéro réel.
 
 ## Chantiers en cours
 
-- **SQLCipher** — le hub a son point d'entrée (`Foeto/db_core.open_db`), mais
-  des ouvertures directes subsistent dans le hub, le viewer, l'ingestion et
-  Litanicus. Les regrouper toutes est la condition pour n'ajouter la clé qu'à un
-  seul endroit le jour du chiffrement.
 - **Release Windows de Litanicus** — sur le modèle de celle de Lumi.
+- **Scripts de recherche** (dépôt privé seulement) — ils ouvrent encore les bases
+  avec le `sqlite3` de la stdlib : à migrer avant d'activer la clé sur une
+  installation qui s'en sert.
 
 Fait : canari anti-rançongiciel en production (appâts posés, unité systemd
 active, déjà déclenché une fois en conditions réelles) ; copie hors-site tirée
-en lecture seule.
+en lecture seule ; chiffrement SQLCipher disponible en option.
 
 ## Licence
 

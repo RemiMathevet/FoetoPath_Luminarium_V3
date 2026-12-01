@@ -13,7 +13,7 @@ Chaque template reçoit un contexte construit par build_cr_context()
 import logging
 import os
 import re
-import sqlite3
+from db_core import sqlite3
 
 from cr_helpers import (
     get_available_templates as _get_templates,

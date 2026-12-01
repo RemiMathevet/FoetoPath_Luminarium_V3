@@ -5,8 +5,28 @@ Un fichier viewer.db par dossier racine de lames.
 
 import json
 import os
-import sqlite3
+import re
 from datetime import datetime, timezone
+
+# Chiffrement SQLCipher facultatif, même logique que Foeto/db_core.py (le viewer
+# s'installe seul) : sans FOETOPATH_DB_KEY, sqlite3 de la stdlib ; avec, sqlcipher3,
+# d'où `from database import sqlite3` dans le viewer au lieu de `import sqlite3`.
+DB_KEY = os.environ.get("FOETOPATH_DB_KEY", "")
+if DB_KEY:
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", DB_KEY):
+        raise ValueError("FOETOPATH_DB_KEY : 64 caractères hexadécimaux attendus")
+    from sqlcipher3 import dbapi2 as sqlite3
+else:
+    import sqlite3
+
+
+def connect(path, **kw):
+    """sqlite3.connect pour une base nominative (lames.db, bases du hub) : pose la clé si définie."""
+    conn = sqlite3.connect(path, **kw)
+    if DB_KEY:
+        conn.execute(f"PRAGMA key = \"x'{DB_KEY}'\"")
+    return conn
+
 
 # Source unique de vérité : lames.db (Lumi). viewer.db a été fusionnée dedans.
 LAMES_DB = os.environ.get("LAMES_DB_PATH", "/media/SSDsamsung/db/lames.db")
@@ -202,7 +222,7 @@ def _migrate(conn):
 def get_db(root: str | None = None) -> sqlite3.Connection:
     db_path = LAMES_DB
     if db_path not in _connections:
-        conn = sqlite3.connect(db_path, check_same_thread=False)
+        conn = connect(db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")

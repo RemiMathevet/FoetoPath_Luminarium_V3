@@ -8,3 +8,6 @@ onnxruntime==1.24.3
 tokenizers==0.22.2
 numpy==2.4.3
 Flask==3.1.3
+
+# Facultatif : chiffrement des bases (FOETOPATH_DB_KEY, voir le README racine).
+# sqlcipher3-binary>=0.6,<1.0
