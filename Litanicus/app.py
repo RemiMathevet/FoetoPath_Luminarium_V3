@@ -42,6 +42,10 @@ except ImportError:
 DB_PATH = os.environ.get("DICTEE_DB", "/media/SSDsamsung/db/dictees.db")
 DICTEE_DIR = Path(os.environ.get("DICTEE_DIR", "/media/SSDsamsung/db/dictees"))
 OMNI_URL = os.environ.get("OMNI_URL", "http://127.0.0.1:8083")
+WHISPER = os.environ.get("DICTEE_WHISPER", "large-v3-turbo")   # nom Hugging Face ou dossier du modèle (release Windows)
+FILS = int(os.environ.get("DICTEE_FILS", min(16, os.cpu_count() or 4)))
+# ponytail: un vocabulaire pour tout le service ; par clip (curetage, fœtus) si les appelants envoient le domaine
+VOCABULAIRE = os.environ.get("DICTEE_VOCABULAIRE", "pathologie placentaire")
 SOURCES = ("lumi", "pwa", "monolithe")
 REF_OK = re.compile(r"[\w.-]{1,80}")      # lame ou n° de dossier : sert de nom de dossier sur disque
 
@@ -107,7 +111,8 @@ def _omni_transcrire(pcm):
     body = {"messages": [{"role": "user", "content": [
                 {"type": "input_audio", "input_audio": {"data": base64.b64encode(buf.getvalue()).decode(), "format": "wav"}},
                 {"type": "text", "text": "Transcris exactement ce qui est dit dans cet enregistrement, en français. "
-                                         "Vocabulaire de pathologie placentaire. Réponds uniquement par la transcription."}]}],
+                                         + (f"Vocabulaire de {VOCABULAIRE}. " if VOCABULAIRE else "")
+                                         + "Réponds uniquement par la transcription."}]}],
             "temperature": 0, "max_tokens": 1024}
     try:
         req = urllib.request.Request(f"{OMNI_URL}/v1/chat/completions", json.dumps(body).encode(),
@@ -158,7 +163,7 @@ def _signaler():
 def _ouvrier_whisper():
     global _whisper
     from faster_whisper import WhisperModel, decode_audio
-    _whisper = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=16)
+    _whisper = WhisperModel(WHISPER, device="cpu", compute_type="int8", cpu_threads=FILS)
     while True:
         cid = _file_whisper.get()
         try:

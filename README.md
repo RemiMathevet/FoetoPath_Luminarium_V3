@@ -347,14 +347,14 @@ miroir public, où `publish_public.sh` refuse tout numéro réel.
 
 ## Chantiers en cours
 
-- **Release Windows de Litanicus** — sur le modèle de celle de Lumi.
 - **Scripts de recherche** (dépôt privé seulement) — ils ouvrent encore les bases
   avec le `sqlite3` de la stdlib : à migrer avant d'activer la clé sur une
   installation qui s'en sert.
 
 Fait : canari anti-rançongiciel en production (appâts posés, unité systemd
 active, déjà déclenché une fois en conditions réelles) ; copie hors-site tirée
-en lecture seule ; chiffrement SQLCipher disponible en option.
+en lecture seule ; chiffrement SQLCipher disponible en option ; release Windows de
+Litanicus (`Litanicus_Windows.zip`, à côté de ceux de Lumi et de Luminarium).
 
 ## Licence
 

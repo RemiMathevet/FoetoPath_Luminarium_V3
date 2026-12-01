@@ -44,6 +44,20 @@ clip audio ──► POST /clip ──► disque + dictees.db (file d'attente)
 - **La file vit dans la base.** Un clip déposé pendant un arrêt est repris au démarrage suivant.
 - **Idempotent.** Un clip qui porte un `ext_id` déjà connu n'est pas retranscrit (import rejoué).
 
+## Installation (Windows)
+
+Pour Windows 10/11 64 bits, **rien à installer** : `Litanicus_Windows.zip` (release `windows-…` du dépôt
+public) contient un Python portable, ses bibliothèques et le modèle Whisper.
+
+1. Clic droit sur le ZIP → **Extraire tout…** → Extraire.
+2. Double-clic sur **`Litanicus.bat`** : le service répond sur http://127.0.0.1:5092 au bout de quelques
+   secondes. Fermer la fenêtre l'arrête.
+
+Les clips et `dictees.db` vivent dans `donnees\`, à côté du lanceur. Aucun appel ne sort du poste : le modèle
+est dans le ZIP. Le hub de Luminarium et le viewer Lumi du même PC le trouvent seuls (réglage `dictee_url`,
+`http://127.0.0.1:5092` par défaut). Seule la 1re écoute (Whisper) est livrée ; la seconde reste possible
+avec `OMNI_URL`, sur un poste qui la porte.
+
 ## Installation (Linux)
 
 Litanicus a son propre environnement Python, à l'abri des mises à jour des autres applications :
@@ -55,7 +69,7 @@ python3 -m venv .venv
 ```
 
 Au premier lancement, faster-whisper télécharge le modèle `large-v3-turbo` depuis Hugging Face (~1,6 Go,
-une fois). Le calcul se fait sur le processeur (16 fils), sans carte graphique.
+une fois). Le calcul se fait sur le processeur (16 fils au plus), sans carte graphique.
 
 ## Lancement
 
@@ -71,6 +85,9 @@ qui le relaient, avec leurs propres contrôles d'accès. **Ne jamais l'exposer d
 | `DICTEE_DB` | base SQLite des clips | `/media/SSDsamsung/db/dictees.db` |
 | `DICTEE_DIR` | dossier des fichiers audio (un sous-dossier par `ref`) | `/media/SSDsamsung/db/dictees` |
 | `OMNI_URL` | adresse de la seconde écoute (API compatible OpenAI) | `http://127.0.0.1:8083` |
+| `DICTEE_VOCABULAIRE` | domaine cité dans la consigne de la seconde écoute (vide : aucun) | `pathologie placentaire` |
+| `DICTEE_WHISPER` | modèle Whisper : nom Hugging Face ou dossier local | `large-v3-turbo` |
+| `DICTEE_FILS` | fils de calcul de Whisper | nombre de cœurs, 16 au plus |
 | `DICTEE_PORT` | port, si `--port` n'est pas donné | `5092` |
 
 Exemple d'unité systemd (utilisateur) :
@@ -159,10 +176,10 @@ Une table, `clips` :
 
 ## Limites connues
 
-- La consigne envoyée à la seconde écoute est fixe et parle de « pathologie placentaire ». Sur un clip
-  presque vide, Omni peut renvoyer cette consigne au lieu d'une transcription. Le passage apparaît alors en
-  `⟨…⟩` dans la note, à corriger à la main.
-- Le nombre de fils de Whisper (16) est fixé dans le code.
+- La consigne envoyée à la seconde écoute cite un seul domaine pour tout le service (`DICTEE_VOCABULAIRE`,
+  « pathologie placentaire » par défaut), pas un domaine par clip. Sur un clip presque vide, Omni peut
+  renvoyer cette consigne au lieu d'une transcription. Le passage apparaît alors en `⟨…⟩` dans la note, à
+  corriger à la main.
 - Whisper tourne sans liste de vocabulaire : le jargon (« allanto-choriaux », « intervillite ») ressort
   parfois déformé, et c'est la seconde écoute qui le rattrape.
 - Le départage automatique de certaines divergences par un modèle de langue appris sur les comptes rendus du
@@ -175,15 +192,15 @@ Une table, `clips` :
 .venv/bin/python test_dictee_fusion.py    # fusion des deux écoutes, sans modèle ni réseau
 ```
 
-## Windows (en préparation)
+## Fabriquer le ZIP Windows
 
-Une release Windows sur le modèle de celle de Lumi : un ZIP prêt à l'emploi, sans installation ni réseau.
-Il contiendra un Python portable avec les roues win_amd64 (faster-whisper, ctranslate2, PyAV avec son
-FFmpeg, onnxruntime, Flask), le modèle Whisper (pour tourner hors ligne) et un lanceur `Litanicus.bat`. La
-seconde écoute restera une option, sur un poste qui peut la porter.
+```bash
+./windows/release_windows.sh litanicus   # -> dist/Litanicus_Windows.zip, depuis le miroir public
+```
 
-Reste à faire avant : chemins par défaut à côté du programme plutôt que sous `/media`, nombre de fils réglable,
-consigne de la seconde écoute réglable par domaine (placenta, fœtus, anapath).
+Le ZIP réunit le code publié, un Python 3.12 portable avec les roues win_amd64 aux versions de
+`requirements.txt` (faster-whisper, ctranslate2, PyAV avec son FFmpeg, onnxruntime, Flask), le modèle
+`large-v3-turbo` pris dans le cache Hugging Face (`WHISPER_SRC`) et `Litanicus.bat`.
 
 ## Licence
 
