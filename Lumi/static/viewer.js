@@ -244,6 +244,89 @@ document.addEventListener('keyup', (e) => {
 });
 
 // ── OSD Creation Helper ──────────────────────────────────
+// ── Voisins : zones les plus proches du centre de la vue, dans d'autres cas ──
+// Service Voisins (encodeurs + index) relayé par /api/voisins ; absent = bouton caché, touche S sans effet.
+const voisins = { dispo: false, liste: [], cadres: [] };
+fetch(_url('/api/voisins/etat')).then(r => r.json()).then(d => {
+    voisins.dispo = !!d.service;
+    document.getElementById('btnVoisins').hidden = !voisins.dispo;
+}).catch(() => {});
+
+function voisinsCadre(x, y, side, cls) {
+    // carré posé sur la lame (repère image du viewer) ; retiré à la recherche suivante ou au changement de lame
+    const vp = state.osdViewer && state.osdViewer.viewport;
+    if (!vp) return;
+    const el = document.createElement('div');
+    el.className = 'voisins-cadre ' + (cls || '');
+    state.osdViewer.addOverlay({ element: el, location: vp.imageToViewportRectangle(x, y, side, side) });
+    voisins.cadres.push(el);
+}
+
+function voisinsFermer() {
+    document.getElementById('voisinsPanel').classList.remove('visible');
+    voisins.cadres.forEach(el => { try { state.osdViewer.removeOverlay(el); } catch (e) {} });
+    voisins.cadres = [];
+}
+
+async function voisinsChercher() {
+    const slide = state.slides[state.currentSlideIndex];
+    const v = state.osdViewer;
+    if (!voisins.dispo) { toast('Service Voisins absent', true); return; }
+    if (!slide || !v || state.viewMode !== 'slide') return;
+    voisinsFermer();
+    const vp = v.viewport;
+    const c = vp.viewportToImageCoordinates(vp.getCenter(true));
+    const umPx = state.mppX > 0 ? state.mppX / vp.viewportToImageZoom(vp.getZoom(true)) : 0;
+    const panel = document.getElementById('voisinsPanel');
+    panel.textContent = 'Recherche des voisins…';
+    panel.classList.add('visible');
+    const r = await api('/api/voisins', { path: slide.path, x: c.x, y: c.y, um_px: umPx });
+    if (r.error) { panel.textContent = r.error; return; }
+    voisinsCadre(r.requete.x, r.requete.y, r.requete.side, 'requete');
+    voisins.liste = r.voisins;
+    panel.textContent = '';
+    const t = document.createElement('div');
+    t.className = 'voisins-titre';
+    t.innerHTML = '<span></span><button title="Fermer (Échap)">×</button>';
+    t.firstChild.textContent = `${r.mag} · ${r.champ_um} µm · ${r.encodeur}`;
+    t.title = r.nom;
+    t.lastChild.onclick = voisinsFermer;
+    panel.appendChild(t);
+    r.voisins.forEach((h, i) => {
+        const d = document.createElement('div');
+        d.className = 'voisins-carte';
+        d.title = `${h.lame} — cosinus ${h.score} (8 orientations) — clic : ouvrir la lame à cet endroit`;
+        if (h.path) {
+            const img = document.createElement('img');
+            img.loading = 'lazy';
+            img.src = _url(`/api/voisins/vignette?path=${encodeURIComponent(h.path)}&x=${h.x}&y=${h.y}&side=${h.side}`);
+            d.appendChild(img);
+        }
+        const l = document.createElement('div');
+        l.innerHTML = '<span class="cas"></span> <span></span>';
+        l.firstChild.textContent = h.cas;
+        l.lastChild.textContent = `· ${h.domaine} · ${h.score.toFixed(3)}${h.path ? '' : ' · lame absente'}`;
+        d.appendChild(l);
+        d.onclick = () => voisinsOuvrir(i);
+        panel.appendChild(d);
+    });
+    if (!r.voisins.length) panel.appendChild(document.createTextNode('Aucun voisin.'));
+}
+
+function voisinsOuvrir(i) {
+    const h = voisins.liste[i];
+    if (!h || !h.path) { toast(`${h ? h.lame : '?'} : lame introuvable sur le disque`, true); return; }
+    const dossier = h.path.replace(/\/[^/]*$/, '');
+    let idx = state.cases.findIndex(c => c.path === dossier);
+    if (idx < 0) {  // lame hors de la racine ouverte (archive froide) : le cas est ajouté à la liste le temps de la session
+        state.cases.push({ name: `${h.cas} (archive)`, path: dossier, slide_count: 0, photo_count: 0, is_root: false });
+        idx = state.cases.length - 1;
+    }
+    state._autoSlide = h.path;
+    state._autoPan = h;     // cadré à l'ouverture de la lame (createOSD)
+    selectCase(idx);
+}
+
 function createOSD(tileSources) {
     if (state.osdViewer) { state.osdViewer.destroy(); state.osdViewer = null; }
     state.rotation = 0;
@@ -275,7 +358,17 @@ function createOSD(tileSources) {
     });
     state.osdViewer.innerTracker.keyHandler = null;
     state.osdViewer.innerTracker.keyDownHandler = null;
-    state.osdViewer.addHandler('open', () => { setLoading(false); updateZoomIndicator(); });
+    state.osdViewer.addHandler('open', () => {
+        setLoading(false); updateZoomIndicator();
+        voisins.cadres = [];
+        const h = state._autoPan;
+        if (h) {    // voisin ouvert depuis le panneau : la tuile au centre, avec 3 champs de contexte
+            delete state._autoPan;
+            const vp = state.osdViewer.viewport;
+            vp.fitBounds(vp.imageToViewportRectangle(h.cx - 1.5 * h.side, h.cy - 1.5 * h.side, 3 * h.side, 3 * h.side), true);
+            voisinsCadre(h.cx - h.side / 2, h.cy - h.side / 2, h.side);
+        }
+    });
     state.osdViewer.addHandler('open-failed', () => {
         setLoading(false);
         toast('Erreur ouverture', true);
@@ -718,6 +811,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.getElementById('ctxMenu').classList.contains('visible')) { hideContextMenu(); e.preventDefault(); return; }
     // Close label on Escape
     if (e.key === 'Escape' && state.labelVisible) { closeLabel(); e.preventDefault(); return; }
+    if (e.key === 'Escape' && document.getElementById('voisinsPanel').classList.contains('visible')) { voisinsFermer(); e.preventDefault(); return; }
     // Cancel pending measurement or clear all on Escape
     if (e.key === 'Escape' && state.measureMode) {
         if (state.measurePending) { state.measurePending = null; state.measureCursor = null; annRender(); }
@@ -839,6 +933,10 @@ document.addEventListener('keydown', (e) => {
         // H: heatmap overlay toggle
         case 'h': case 'H':
             heatmapToggle();
+            break;
+        // S : voisins de la vue (Ctrl+S reste l'enregistrement des annotations)
+        case 's': case 'S':
+            if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); voisinsChercher(); }
             break;
     }
 

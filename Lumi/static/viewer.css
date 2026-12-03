@@ -876,3 +876,19 @@ kbd {
 .lr button:hover { background: var(--bg-hover); }
 .lr .lr-n.on { background: #27ae60; color: #fff; }
 .lr .lr-p.on { background: #e74c3c; color: #fff; }
+
+/* ── Voisins (recherche par similarité) ──────────── */
+.voisins-panel {
+    position: absolute; top: 48px; right: 12px; z-index: 25; width: 236px; display: none;
+    background: rgba(24, 26, 35, 0.95); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 8px; font-size: 12px; color: var(--text-secondary); box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+}
+.voisins-panel.visible { display: block; }
+.voisins-titre { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 6px; color: var(--text-primary); }
+.voisins-titre button { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+.voisins-carte { cursor: pointer; border-radius: var(--radius-sm); padding: 4px; }
+.voisins-carte:hover { background: var(--bg-hover); }
+.voisins-carte img { width: 100%; aspect-ratio: 1; display: block; border-radius: var(--radius-sm); background: var(--bg-tertiary); }
+.voisins-carte .cas { color: var(--text-primary); font-family: 'JetBrains Mono', monospace; }
+.voisins-cadre { border: 2px solid var(--accent); box-shadow: 0 0 0 1px rgba(0,0,0,0.6); pointer-events: none; }
+.voisins-cadre.requete { border-style: dashed; border-color: var(--warning); }

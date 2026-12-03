@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/openseadragon/4.1.1/openseadragon.min.js"></script>
-    <link rel="stylesheet" href="static/viewer.css?v=signal1">
+    <link rel="stylesheet" href="static/viewer.css?v=voisins1">
 </head>
 <body>
 
@@ -71,6 +71,13 @@
             <rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
         </svg>
         Heatmap
+    </button>
+    <button class="btn btn-display" id="btnVoisins" onclick="voisinsChercher()" title="Zones les plus proches du centre de la vue, dans d'autres cas (S)" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="10" cy="10" r="6"/><line x1="14.5" y1="14.5" x2="21" y2="21"/>
+            <rect x="7.5" y="7.5" width="5" height="5"/>
+        </svg>
+        Voisins
     </button>
     <button class="btn btn-display" id="btnVoice" onclick="voiceToggle()" title="Dictée → note de la lame/photo (maintenir V, ou clic début/fin)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -294,11 +301,12 @@
             </div>
         </div>
 
+        <div class="voisins-panel" id="voisinsPanel"></div>
         <div class="shortcuts-hint" id="shortcutsHint">
             <kbd>&#8592;</kbd><kbd>&#8593;</kbd><kbd>&#8595;</kbd><kbd>&#8594;</kbd> Déplacer 90%
             &nbsp;<kbd>4</kbd><kbd>6</kbd> / <kbd>Q</kbd><kbd>D</kbd> Préc./Suiv.
             &nbsp;<kbd>7</kbd><kbd>9</kbd> Rot. 90° &nbsp;<kbd>A</kbd><kbd>E</kbd> Rot. 10° &nbsp;<kbd>X</kbd>/<kbd>+</kbd> <kbd>Y</kbd>/<kbd>-</kbd> Zoom &nbsp;<kbd>V</kbd> maintenu Dictée
-            &nbsp;<kbd>R</kbd> Reset &nbsp;<kbd>F</kbd> Plein écran &nbsp;<kbd>L</kbd> Étiquette &nbsp;<kbd>W</kbd> Détourer &nbsp;<kbd>P</kbd> Peindre &nbsp;<kbd>N</kbd> Annoter &nbsp;<kbd>M</kbd> Mesurer &nbsp;<kbd>I</kbd> Affichage
+            &nbsp;<kbd>R</kbd> Reset &nbsp;<kbd>F</kbd> Plein écran &nbsp;<kbd>L</kbd> Étiquette &nbsp;<kbd>W</kbd> Détourer &nbsp;<kbd>P</kbd> Peindre &nbsp;<kbd>N</kbd> Annoter &nbsp;<kbd>M</kbd> Mesurer &nbsp;<kbd>I</kbd> Affichage &nbsp;<kbd>S</kbd> Voisins
         </div>
 
         <div class="carousel-wrapper" id="carousel"></div>
@@ -459,7 +467,7 @@
 <div class="toast" id="toast"></div>
 <div class="drag-overlay" id="dragOverlay"></div>
 
-<script src="static/viewer.js?v=litanicus1"></script>
+<script src="static/viewer.js?v=voisins1"></script>
 
 </body>
 </html>

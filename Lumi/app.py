@@ -1743,6 +1743,107 @@ def slides_similar():
     return jsonify({"diagnosis": diagnosis, "label": label, "slides": slides})
 
 
+# ── Voisins : zones les plus proches de la vue, dans d'autres cas ──────────────
+# Le service Voisins (Voisins/app.py, 127.0.0.1:5091) tient les encodeurs (TRNTR…) et leurs index ; le viewer lit
+# la zone au µm/px de l'encodeur, relaie, puis fabrique vignettes et navigation. Service absent = bouton caché.
+VOISINS_URL = _cfg("voisins_url", "http://127.0.0.1:5091")
+
+
+def _lire_zone(path, x0, y0, side, px):
+    """Carré de `side` px niveau 0 (coin x0, y0 en repère ABSOLU) lu au niveau le plus proche, réduit à px × px,
+    fond blanc hors numérisation. Même lecture que Voisins/test_voisins.py, qui la vérifie contre l'index."""
+    import cv2
+    osl = get_slide(path)
+    lvl = osl.get_best_level_for_downsample(side / px)
+    n = max(1, int(round(side / osl.level_downsamples[lvl])))
+    a = np.asarray(osl.read_region((int(x0), int(y0)), lvl, (n, n)))
+    rgb = np.where(a[..., 3:] > 0, a[..., :3], np.uint8(255))
+    return cv2.resize(rgb, (px, px), interpolation=cv2.INTER_AREA if n >= px else cv2.INTER_LINEAR)
+
+
+def _chemin_lame(nom):
+    from slide_roots import slide_path
+    try:
+        with db.connect(f"file:{LAMES_DB}?mode=ro", uri=True) as c:
+            row = c.execute("SELECT chemin, storage, cold_root FROM lames WHERE nom_lame=?", (nom,)).fetchone()
+    except sqlite3.Error:
+        return None
+    p = slide_path(*row) if row and row[0] else None
+    return str(p) if p and is_slide(str(p)) else None
+
+
+def _voisins_encodeurs():
+    import requests
+    try:
+        return requests.get(f"{VOISINS_URL}/encodeurs", timeout=3).json()
+    except (requests.RequestException, ValueError):
+        return None
+
+
+@app.route("/api/voisins/etat")
+def api_voisins_etat():
+    enc = _voisins_encodeurs()
+    return jsonify({"service": bool(enc), "encodeurs": enc or {}})
+
+
+@app.route("/api/voisins", methods=["POST"])
+def api_voisins():
+    """Voisins de la vue. JSON : path, x, y (centre, repère du viewer), um_px (µm par pixel d'écran), [encodeur, k].
+    Le grossissement est celui de l'index le plus proche de l'écran ; le cas ouvert est exclu des réponses."""
+    import requests
+    d = request.get_json() or {}
+    path = d.get("path", "")
+    if not path or not is_slide(path):
+        abort(404)
+    dispo = _voisins_encodeurs()
+    if not dispo:
+        return jsonify({"error": "service Voisins absent"}), 503
+    enc = d.get("encodeur") if d.get("encodeur") in dispo else next(iter(dispo))
+    E = dispo[enc]
+    um = float(d.get("um_px") or 0) or 2.0
+    mag = min(E["mags"], key=lambda m: abs(np.log(E["mags"][m] / um)))
+    calib = get_slide_calibration(path)
+    mpp0, b = calib.get("mpp_x") or 0, calib.get("bounds", {})
+    if mpp0 <= 0:
+        return jsonify({"error": "lame sans µm/px : pas de recherche possible"}), 400
+    side = E["px"] * E["mags"][mag] / mpp0
+    x0, y0 = float(d["x"]) + b.get("x", 0) - side / 2, float(d["y"]) + b.get("y", 0) - side / 2
+    buf = io.BytesIO()
+    Image.fromarray(_lire_zone(path, x0, y0, side, E["px"])).save(buf, "PNG")
+    try:
+        r = requests.post(f"{VOISINS_URL}/cherche", timeout=120,
+                          files={"image": ("zone.png", buf.getvalue(), "image/png")},
+                          data={"encodeur": enc, "mag": mag, "k": int(d.get("k", 3)),
+                                "exclure": Path(path).stem.split("_")[0]}).json()
+    except (requests.RequestException, ValueError) as e:
+        return jsonify({"error": f"service Voisins : {e}"}), 503
+    if "error" in r:
+        return jsonify(r), 400
+    voisins = []
+    for h in r["voisins"]:
+        p = _chemin_lame(h["lame"])
+        hb = get_slide_calibration(p).get("bounds", {}) if p else {}
+        voisins.append({**h, "path": p,     # centre dans le repère du viewer de CETTE lame (relatif à ses bounds)
+                        "cx": h["x"] + h["side"] / 2 - hb.get("x", 0), "cy": h["y"] + h["side"] / 2 - hb.get("y", 0)})
+    return jsonify({"encodeur": enc, "nom": E["nom"], "mag": mag, "champ_um": round(E["px"] * E["mags"][mag]),
+                    "requete": {"x": x0 - b.get("x", 0), "y": y0 - b.get("y", 0), "side": side}, "voisins": voisins})
+
+
+@app.route("/api/voisins/vignette")
+def api_voisins_vignette():
+    """Vignette 256 px d'une tuile : path, x, y (coin, niveau 0 absolu), side (px niveau 0)."""
+    path = request.args.get("path", "")
+    if not path or not is_slide(path):
+        abort(404)
+    try:
+        x, y, side = (float(request.args[k]) for k in ("x", "y", "side"))
+    except (KeyError, ValueError):
+        abort(400)
+    buf = io.BytesIO()
+    Image.fromarray(_lire_zone(path, x, y, side, 256)).save(buf, "JPEG", quality=85)
+    return Response(buf.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
 # ── Main ───────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="FoetoPath MRXS Slide Viewer")
