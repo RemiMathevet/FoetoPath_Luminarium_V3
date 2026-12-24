@@ -886,6 +886,7 @@ kbd {
 .voisins-panel.visible { display: block; }
 .voisins-titre { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 6px; color: var(--text-primary); }
 .voisins-titre button { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+.voisins-titre button.mz { font-size: 11px; color: var(--accent); white-space: nowrap; }
 .voisins-carte { cursor: pointer; border-radius: var(--radius-sm); padding: 4px; }
 .voisins-carte:hover { background: var(--bg-hover); }
 .voisins-carte img { width: 100%; aspect-ratio: 1; display: block; border-radius: var(--radius-sm); background: var(--bg-tertiary); }

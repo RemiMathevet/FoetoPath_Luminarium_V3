@@ -246,7 +246,7 @@ document.addEventListener('keyup', (e) => {
 // ── OSD Creation Helper ──────────────────────────────────
 // ── Voisins : zones les plus proches du centre de la vue, dans d'autres cas ──
 // Service Voisins (encodeurs + index) relayé par /api/voisins ; absent = bouton caché, touche S sans effet.
-const voisins = { dispo: false, liste: [], cadres: [] };
+const voisins = { dispo: false, liste: [], cadres: [], multizoom: false };
 fetch(_url('/api/voisins/etat')).then(r => r.json()).then(d => {
     voisins.dispo = !!d.service;
     document.getElementById('btnVoisins').hidden = !voisins.dispo;
@@ -268,7 +268,7 @@ function voisinsFermer() {
     voisins.cadres = [];
 }
 
-async function voisinsChercher() {
+async function voisinsChercher(multizoom = voisins.multizoom) {
     const slide = state.slides[state.currentSlideIndex];
     const v = state.osdViewer;
     if (!voisins.dispo) { toast('Service Voisins absent', true); return; }
@@ -280,17 +280,23 @@ async function voisinsChercher() {
     const panel = document.getElementById('voisinsPanel');
     panel.textContent = 'Recherche des voisins…';
     panel.classList.add('visible');
-    const r = await api('/api/voisins', { path: slide.path, x: c.x, y: c.y, um_px: umPx });
+    voisins.multizoom = multizoom;
+    const r = await api('/api/voisins', { path: slide.path, x: c.x, y: c.y, um_px: umPx, multizoom });
     if (r.error) { panel.textContent = r.error; return; }
-    voisinsCadre(r.requete.x, r.requete.y, r.requete.side, 'requete');
+    r.requetes.forEach(q => voisinsCadre(q.x, q.y, q.side, 'requete'));
     voisins.liste = r.voisins;
     panel.textContent = '';
     const t = document.createElement('div');
     t.className = 'voisins-titre';
-    t.innerHTML = '<span></span><button title="Fermer (Échap)">×</button>';
-    t.firstChild.textContent = `${r.mag} · ${r.champ_um} µm · ${r.encodeur}`;
-    t.title = r.nom;
-    t.lastChild.onclick = voisinsFermer;
+    t.innerHTML = '<span></span><span><button class="mz"></button><button title="Fermer (Échap)">×</button></span>';
+    const ctx = r.contexte.length ? ' + ' + r.contexte.join(' + ') : '';
+    t.firstChild.textContent = `${r.mag}${ctx} · ${r.champ_um} µm`;
+    t.title = `${r.nom}${ctx ? ' — multizoom : chaque tuile notée aussi sur la zone plus large qui la contient' : ''}`;
+    const mz = t.querySelector('.mz');
+    mz.textContent = multizoom ? '1 zoom' : 'multizoom';
+    mz.title = multizoom ? 'Relancer sur le seul grossissement de la vue (S)' : 'Relancer avec le contexte des grossissements plus faibles (Maj+S)';
+    mz.onclick = () => voisinsChercher(!multizoom);
+    t.querySelector('button[title^="Fermer"]').onclick = voisinsFermer;
     panel.appendChild(t);
     r.voisins.forEach((h, i) => {
         const d = document.createElement('div');
@@ -305,7 +311,9 @@ async function voisinsChercher() {
         const l = document.createElement('div');
         l.innerHTML = '<span class="cas"></span> <span></span>';
         l.firstChild.textContent = h.cas;
-        l.lastChild.textContent = `· ${h.domaine} · ${h.score.toFixed(3)}${h.path ? '' : ' · lame absente'}`;
+        const det = Object.keys(h.scores).length > 1
+            ? ' (' + Object.entries(h.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(', ') + ')' : '';
+        l.lastChild.textContent = `· ${h.domaine} · ${h.score.toFixed(3)}${det}${h.path ? '' : ' · lame absente'}`;
         d.appendChild(l);
         d.onclick = () => voisinsOuvrir(i);
         panel.appendChild(d);
@@ -936,7 +944,7 @@ document.addEventListener('keydown', (e) => {
             break;
         // S : voisins de la vue (Ctrl+S reste l'enregistrement des annotations)
         case 's': case 'S':
-            if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); voisinsChercher(); }
+            if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); voisinsChercher(e.shiftKey); }
             break;
     }
 

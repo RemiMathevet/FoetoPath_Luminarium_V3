@@ -1746,7 +1746,7 @@ def slides_similar():
 # ── Voisins : zones les plus proches de la vue, dans d'autres cas ──────────────
 # Le service Voisins (Voisins/app.py, 127.0.0.1:5091) tient les encodeurs (TRNTR…) et leurs index ; le viewer lit
 # la zone au µm/px de l'encodeur, relaie, puis fabrique vignettes et navigation. Service absent = bouton caché.
-VOISINS_URL = _cfg("voisins_url", "http://127.0.0.1:5091")
+VOISINS_URL = os.environ.get("VOISINS_URL") or _cfg("voisins_url", "http://127.0.0.1:5091")   # env : instance de test
 
 
 def _lire_zone(path, x0, y0, side, px):
@@ -1788,8 +1788,9 @@ def api_voisins_etat():
 
 @app.route("/api/voisins", methods=["POST"])
 def api_voisins():
-    """Voisins de la vue. JSON : path, x, y (centre, repère du viewer), um_px (µm par pixel d'écran), [encodeur, k].
-    Le grossissement est celui de l'index le plus proche de l'écran ; le cas ouvert est exclu des réponses."""
+    """Voisins de la vue. JSON : path, x, y (centre, repère du viewer), um_px (µm par pixel d'écran), [encodeur, k,
+    multizoom]. Le grossissement est celui de l'index le plus proche de l'écran ; multizoom : chaque grossissement
+    indexé plus gros est lu aussi, autour du même centre, comme contexte. Le cas ouvert est exclu des réponses."""
     import requests
     d = request.get_json() or {}
     path = d.get("path", "")
@@ -1806,13 +1807,21 @@ def api_voisins():
     mpp0, b = calib.get("mpp_x") or 0, calib.get("bounds", {})
     if mpp0 <= 0:
         return jsonify({"error": "lame sans µm/px : pas de recherche possible"}), 400
-    side = E["px"] * E["mags"][mag] / mpp0
-    x0, y0 = float(d["x"]) + b.get("x", 0) - side / 2, float(d["y"]) + b.get("y", 0) - side / 2
-    buf = io.BytesIO()
-    Image.fromarray(_lire_zone(path, x0, y0, side, E["px"])).save(buf, "PNG")
+    cx, cy = float(d["x"]) + b.get("x", 0), float(d["y"]) + b.get("y", 0)     # centre, niveau 0 absolu
+
+    def zone(m):
+        side = E["px"] * E["mags"][m] / mpp0
+        buf = io.BytesIO()
+        Image.fromarray(_lire_zone(path, cx - side / 2, cy - side / 2, side, E["px"])).save(buf, "PNG")
+        return buf.getvalue(), {"mag": m, "x": cx - side / 2 - b.get("x", 0), "y": cy - side / 2 - b.get("y", 0), "side": side}
+    img, boite = zone(mag)
+    files, requetes = {"image": ("zone.png", img, "image/png")}, [boite]
+    for m in [m for m in E["mags"] if E["mags"][m] > E["mags"][mag]] if d.get("multizoom") else []:
+        im, bt = zone(m)
+        files[f"contexte_{m}"] = (f"{m}.png", im, "image/png")
+        requetes.append(bt)
     try:
-        r = requests.post(f"{VOISINS_URL}/cherche", timeout=120,
-                          files={"image": ("zone.png", buf.getvalue(), "image/png")},
+        r = requests.post(f"{VOISINS_URL}/cherche", timeout=120, files=files,
                           data={"encodeur": enc, "mag": mag, "k": int(d.get("k", 3)),
                                 "exclure": Path(path).stem.split("_")[0]}).json()
     except (requests.RequestException, ValueError) as e:
@@ -1826,7 +1835,7 @@ def api_voisins():
         voisins.append({**h, "path": p,     # centre dans le repère du viewer de CETTE lame (relatif à ses bounds)
                         "cx": h["x"] + h["side"] / 2 - hb.get("x", 0), "cy": h["y"] + h["side"] / 2 - hb.get("y", 0)})
     return jsonify({"encodeur": enc, "nom": E["nom"], "mag": mag, "champ_um": round(E["px"] * E["mags"][mag]),
-                    "requete": {"x": x0 - b.get("x", 0), "y": y0 - b.get("y", 0), "side": side}, "voisins": voisins})
+                    "contexte": r.get("contexte", []), "requetes": requetes, "voisins": voisins})
 
 
 @app.route("/api/voisins/vignette")
