@@ -119,10 +119,18 @@ _prefetch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tile-pref
 
 
 # ── Slide Cache ────────────────────────────────────────────────────────────
+class _Lame(OpenSlide):
+    """Un niveau DICOM/SVS est souvent réduit de 4,0002 et non de 4 (dimensions arrondies) : OpenSlide l'écarte alors
+    pour une demande à 4 et relit le niveau 0, soit 16 fois trop de pixels (tuile x5 : 74 ms au lieu de 10)."""
+
+    def get_best_level_for_downsample(self, downsample: float) -> int:
+        return super().get_best_level_for_downsample(downsample * 1.001)
+
+
 @lru_cache(maxsize=10)
 def get_slide(slide_path: str) -> OpenSlide:
     """Open and cache an OpenSlide object."""
-    return OpenSlide(dicom_file(slide_path) or slide_path)
+    return _Lame(dicom_file(slide_path) or slide_path)
 
 
 def dicom_file(path) -> str | None:
@@ -160,8 +168,18 @@ except Exception as e:
     _chroma_norm = None
 
 
-@lru_cache(maxsize=64)
+_chroma_verrous: dict[str, threading.Lock] = {}
+
+
 def _chroma_src(path: str) -> dict:
+    """Une calibration à la fois par lame : les tuiles d'un même écran attendent la première au lieu de la refaire
+    chacune (6 tuiles : 43 s au lieu de 14 sur un PC de bureau)."""
+    with _chroma_verrous.setdefault(path, threading.Lock()):
+        return _chroma_calib(path)
+
+
+@lru_cache(maxsize=64)
+def _chroma_calib(path: str) -> dict:
     """Calib source d'une lame : JSON pré-calculé si dispo, sinon NMF à la volée (~6s)."""
     j = _CHROMA_SRC_DIR / f"{Path(path).stem}.json"
     if j.exists():
