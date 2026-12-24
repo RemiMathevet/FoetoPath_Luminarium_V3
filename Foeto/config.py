@@ -18,9 +18,9 @@ FOETO_DB_PATH = os.environ.get(
 
 # ── Codes institutionnels BaMaRa ─────────────────────────────────────────
 
-BAMARA_SITE_CODE = "S0034"
-BAMARA_SITE_LABEL = "ADEST [CST] PIARD"
-BAMARA_SITE_ID = 33
+BAMARA_SITE_CODE = "SITE01"
+BAMARA_SITE_LABEL = "Site par défaut"
+BAMARA_SITE_ID = None
 
 # ── Extensions fichiers ───────────────────────────────────────────────────
 

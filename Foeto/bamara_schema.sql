@@ -615,8 +615,8 @@ CREATE INDEX IF NOT EXISTS idx_descriptions_identity ON descriptions(identity_id
 CREATE INDEX IF NOT EXISTS idx_ped_details_identity ON hub_pediatric_details(identity_id);
 
 -- ══════════════════════════════════════════════════════════════════════════
--- Seed : site Besançon par défaut
+-- Seed : site par défaut (valeurs à régler)
 -- ══════════════════════════════════════════════════════════════════════════
 
 INSERT OR IGNORE INTO hub_site_config (site_code, hospital_code, site_label, site_bamara_id, is_default)
-VALUES ('S0034', 'H059', 'ADEST [CST] PIARD', 33, TRUE);
+VALUES ('SITE01', 'HOP01', 'Site par défaut', NULL, TRUE);
