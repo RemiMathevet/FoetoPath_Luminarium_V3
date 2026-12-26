@@ -9,7 +9,7 @@ Auth requise : le hub sert de point d'entrée unique.
 import logging
 
 import requests as http_requests
-from flask import Blueprint, Response, abort, request, stream_with_context
+from flask import Blueprint, Response, abort, jsonify, request, session, stream_with_context
 
 import db
 from auth_bp import login_required
@@ -28,13 +28,41 @@ HOP_BY_HOP = frozenset({
     "te", "trailers", "transfer-encoding", "upgrade",
 })
 
+# En-têtes sensibles du hub à ne jamais transmettre au viewer local
+STRIP_REQ_HEADERS = frozenset({"host", "cookie", "authorization"})
+
+# Endpoints d'écriture côté Lumi interdits au rôle spectator (lecture seule)
+LUMI_WRITE_ENDPOINTS = frozenset({
+    "api/annotations/save",
+    "api/annotations/macro/save",
+    "api/slide/label-save",
+    "api/slide/grille-save",
+    "api/slide/grille-delete",
+    "api/slide/organ-status",
+    "api/slide/note-save",
+    "api/slide/voice-note",
+    "api/case/signalements",
+})
+
 
 def _viewer_base() -> str:
-    port = db.get_setting("viewer_port", "5080")
+    raw_port = str(db.get_setting("viewer_port", "5080")).strip()
+    try:
+        port = int(raw_port)
+        if not (1 <= port <= 65535):
+            port = 5080
+    except ValueError:
+        port = 5080
     return f"{VIEWER_LOCAL}:{port}"
 
 
 def _proxy(subpath: str):
+    if ".." in subpath.split("/"):
+        abort(400)
+    if request.method == "POST" and session.get("user_role") == "spectator":
+        if subpath.strip("/") in LUMI_WRITE_ENDPOINTS:
+            return jsonify({"error": "Accès lecture seule"}), 403
+
     url = f"{_viewer_base()}/{subpath}"
     if request.query_string:
         url += f"?{request.query_string.decode()}"
@@ -46,7 +74,7 @@ def _proxy(subpath: str):
         resp = http_requests.request(
             method=request.method,
             url=url,
-            headers={k: v for k, v in request.headers if k.lower() not in ("host",)},
+            headers={k: v for k, v in request.headers if k.lower() not in STRIP_REQ_HEADERS},
             data=request.get_data(),
             stream=True,
             timeout=timeout,

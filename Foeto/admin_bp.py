@@ -72,8 +72,9 @@ def admin_placenta():
 
 
 @admin_bp.route("/users")
+@role_required("admin", "admin_centre")
 def admin_users():
-    """Page de gestion des utilisateurs (protégée par before_request + JS côté client)."""
+    """Page de gestion des utilisateurs (réservée aux admin / admin_centre)."""
     return render_template("users.html")
 
 
@@ -237,8 +238,17 @@ def _run_sync_job(job_id: str, scan_path: str):
 @admin_bp.route("/api/sync", methods=["POST"])
 def api_sync():
     """Lance un scan async du dossier local, retourne un job_id pour polling."""
-    data = request.get_json() or {}
-    scan_path = data.get("source_dir") or db.get_setting("data_root")
+    data = request.get_json(silent=True) or {}
+    data_root = db.get_setting("data_root")
+    custom_source = (data.get("source_dir") or "").strip()
+    if custom_source:
+        if session.get("user_role") not in ("admin", "admin_centre"):
+            return jsonify({"error": t('errors.forbidden')}), 403
+        if data_root and not Path(custom_source).resolve().is_relative_to(Path(data_root).resolve()):
+            return jsonify({"error": "Chemin non autorisé"}), 403
+        scan_path = custom_source
+    else:
+        scan_path = data_root
 
     if not scan_path:
         return jsonify({"error": t('errors.no_data_root')}), 400
@@ -275,15 +285,20 @@ def api_get_settings():
 
 @admin_bp.route("/api/settings", methods=["PUT"])
 def api_save_settings():
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": t('errors.data_required')}), 400
 
-    # Settings 2FA : réservés aux admin / admin_centre
-    SECURITY_SETTINGS = {"totp_required", "totp_cookie_hours"}
+    # Settings de sécurité, réseau (SSRF) et chemins serveur : réservés aux admin / admin_centre
+    ADMIN_ONLY_SETTINGS = {
+        "totp_required", "totp_cookie_hours", "idle_timeout_min",
+        "data_root", "viewer_port", "viewer_url", "dictee_url",
+        "magos_url", "ollama_url", "lumi_db_path", "prelecture_dir",
+        "convergence_api_url", "macro_veille_url",
+        "macro_annot_db", "macro_masques_dir",
+    }
     role = session.get("user_role", "spectator")
-    has_security_keys = SECURITY_SETTINGS & set(data.keys())
-    if has_security_keys and role not in ("admin", "admin_centre"):
+    if (ADMIN_ONLY_SETTINGS & set(data.keys())) and role not in ("admin", "admin_centre"):
         return jsonify({"error": t('errors.security_admin_only')}), 403
 
     for k, v in data.items():
@@ -292,6 +307,7 @@ def api_save_settings():
 
 
 @admin_bp.route("/api/settings/test-path", methods=["POST"])
+@role_required("admin", "admin_centre")
 def api_test_path():
     """Vérifie si un chemin existe et est accessible en écriture."""
     data = request.get_json() or {}
@@ -389,14 +405,23 @@ def api_set_db_directory():
 @admin_bp.route("/api/import-json", methods=["POST"])
 def api_import_json():
     """Import un fichier JSON pré-examen directement (upload ou path)."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     json_path = data.get("path")
 
-    if json_path and os.path.isfile(json_path):
+    if json_path:
         data_root = db.get_setting("data_root")
-        if data_root and not Path(json_path).resolve().is_relative_to(Path(data_root).resolve()):
+        if not data_root:
             return jsonify({"error": "Chemin non autorisé"}), 403
-        case_id = db.import_case_from_json(json_path)
+        try:
+            resolved = Path(json_path).resolve()
+            allowed = Path(data_root).resolve()
+        except (OSError, ValueError):
+            return jsonify({"error": "Chemin non autorisé"}), 403
+        if not resolved.is_relative_to(allowed):
+            return jsonify({"error": "Chemin non autorisé"}), 403
+        if not resolved.is_file():
+            return jsonify({"error": t('errors.not_found')}), 404
+        case_id = db.import_case_from_json(str(resolved))
         if case_id:
             return jsonify({"message": "Importé", "case_id": case_id})
         return jsonify({"error": t('errors.dossier_required')}), 400

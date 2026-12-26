@@ -32,7 +32,7 @@ pediatrique_bp.before_request(make_before_request(
     api_prefix="/pediatrique/api/",
     exempt_paths=set(),
     check_mutations=True,
-    redirect_on_unauth=False,
+    redirect_on_unauth=True,
 ))
 
 

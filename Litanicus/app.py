@@ -218,7 +218,7 @@ def deposer():
     attendre = whisper | fini pour une réponse synchrone (délai : 90 s)."""
     f = request.form
     source, ref, audio = f.get("source", ""), f.get("ref", ""), request.files.get("audio")
-    if source not in SOURCES or not REF_OK.fullmatch(ref) or audio is None:
+    if source not in SOURCES or not REF_OK.fullmatch(ref) or ref in (".", "..") or ".." in ref or audio is None:
         return jsonify({"error": f"source ({'|'.join(SOURCES)}), ref et audio requis"}), 400
     ext_id = f.get("ext_id") or None
     with _db() as con:

@@ -144,10 +144,14 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);font-size:14
 let allPhotos = [];
 let lbIndex = 0;
 
+function escHtml(s) {
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
 async function loadPhotos() {
     const params = new URLSearchParams(window.location.search);
-    const caseId = params.get('case_id') || '{{ case_id or "" }}';
-    const path = params.get('path') || '{{ photos_path or "" }}';
+    const caseId = params.get('case_id') || {{ (case_id or "") | tojson }};
+    const path = params.get('path') || {{ (photos_path or "") | tojson }};
 
     try {
         const res = await fetch('/admin/api/photos/list', {
@@ -157,12 +161,12 @@ async function loadPhotos() {
         });
         const data = await res.json();
         if (data.error) {
-            document.getElementById('content').innerHTML = `<div class="empty"><h3>Erreur</h3><p>${data.error}</p></div>`;
+            document.getElementById('content').innerHTML = `<div class="empty"><h3>Erreur</h3><p>${escHtml(data.error)}</p></div>`;
             return;
         }
         renderPhotos(data);
     } catch (e) {
-        document.getElementById('content').innerHTML = `<div class="empty"><h3>Erreur réseau</h3><p>${e.message}</p></div>`;
+        document.getElementById('content').innerHTML = `<div class="empty"><h3>Erreur réseau</h3><p>${escHtml(e.message)}</p></div>`;
     }
 }
 
@@ -184,8 +188,8 @@ function renderPhotos(data) {
     for (const [catKey, cat] of Object.entries(cats)) {
         html += `<div class="category">
             <div class="cat-header">
-                <span class="cat-icon">${cat.icon}</span>
-                <span class="cat-title">${cat.label}</span>
+                <span class="cat-icon">${escHtml(cat.icon)}</span>
+                <span class="cat-title">${escHtml(cat.label)}</span>
                 <span class="cat-count">${cat.photos.length}</span>
             </div>
             <div class="photo-grid">`;
@@ -193,11 +197,12 @@ function renderPhotos(data) {
         for (const photo of cat.photos) {
             const idx = allPhotos.length;
             allPhotos.push(photo);
+            const lbl = escHtml(photo.label || photo.name);
             html += `<div class="photo-card" onclick="openLightbox(${idx})">
-                <img src="/admin/api/photo/thumbnail?path=${encodeURIComponent(photo.path)}&w=360&h=360" loading="lazy" alt="${photo.label || photo.name}">
+                <img src="/admin/api/photo/thumbnail?path=${encodeURIComponent(photo.path)}&w=360&h=360" loading="lazy" alt="${lbl}">
                 <div class="photo-card-label">
-                    ${photo.label || photo.name}
-                    <div class="photo-card-filename">${photo.filename}</div>
+                    ${lbl}
+                    <div class="photo-card-filename">${escHtml(photo.filename)}</div>
                 </div>
             </div>`;
         }

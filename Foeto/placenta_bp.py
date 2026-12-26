@@ -29,7 +29,8 @@ from services.embed_queue import enqueue_for_embedding
 from config import PHOTO_EXTENSIONS, SLIDE_EXTENSIONS, MIME_MAP, KNOWN_MODULES_PLACENTA
 from utils.file_ops import (
     list_photos_in, list_slides_in, generate_thumbnail,
-    validate_photo_path, validate_photo_key, get_photo_mime,
+    validate_photo_path, validate_photo_key, validate_path_segment,
+    clamp_thumbnail_dim, get_photo_mime,
     save_keeping_previous,
 )
 
@@ -125,7 +126,9 @@ def _save_pwa_photos(req, case_id: int, dossier: str, module: str,
                 continue
             fobj = req.files[key]
             if fobj and fobj.filename:
-                ext = Path(fobj.filename).suffix or ".jpg"
+                ext = Path(fobj.filename).suffix.lower() or ".jpg"
+                if ext not in PHOTO_EXTENSIONS:
+                    continue
                 photo_path = photos_dir / f"{dossier}_{photo_key}{ext}"
                 save_keeping_previous(photo_path, fobj.save)
                 _persist(photo_key, photo_path.name, photo_path)
@@ -150,10 +153,15 @@ def _save_pwa_photos(req, case_id: int, dossier: str, module: str,
             except (ValueError, OSError):
                 log.warning("Placenta: échec décodage b64 pour %s/%s", dossier, photo_key, exc_info=True)
 
+    photos_dir_resolved = photos_dir.resolve()
     for photo_file in req.files.getlist("photos"):
         if photo_file and photo_file.filename:
-            filename = photo_file.filename
+            filename = Path(photo_file.filename).name
+            if not validate_path_segment(filename) or Path(filename).suffix.lower() not in PHOTO_EXTENSIONS:
+                continue
             filepath = photos_dir / filename
+            if not filepath.resolve().is_relative_to(photos_dir_resolved):
+                continue
             save_keeping_previous(filepath, photo_file.save)
             stem = Path(filename).stem
             photo_key = stem[len(dossier) + 1:] if stem.startswith(dossier + "_") else stem
@@ -175,6 +183,8 @@ def api_submit():
 
     if not dossier:
         return jsonify({"error": t('errors.dossier_required')}), 400
+    if not validate_path_segment(dossier) or not validate_path_segment(module):
+        return jsonify({"error": t('errors.invalid_json')}), 400
 
     try:
         data = json.loads(json_str)
@@ -484,8 +494,8 @@ def api_photo_thumbnail():
     ok, err = validate_photo_path(path, allowed_dir=foetopath_db.get_setting("data_root"))
     if not ok:
         return Response(generate_thumbnail("", w=160, h=160), mimetype="image/jpeg")
-    w = int(request.args.get("w", 160))
-    h = int(request.args.get("h", 160))
+    w = clamp_thumbnail_dim(request.args.get("w", 160), default=160)
+    h = clamp_thumbnail_dim(request.args.get("h", 160), default=160)
     return Response(generate_thumbnail(path, w, h), mimetype="image/jpeg")
 
 
@@ -688,10 +698,20 @@ def api_sync():
       └── 25P3456/
           └── ...
     """
-    data = request.get_json() or {}
-    scan_path = data.get("source_dir")
+    data = request.get_json(silent=True) or {}
+    custom_source = (data.get("source_dir") or "").strip()
 
-    if not scan_path:
+    if custom_source:
+        from flask import session as flask_session
+        if flask_session.get("user_role") not in ("admin", "admin_centre"):
+            return jsonify({"error": t('errors.forbidden')}), 403
+        try:
+            if not Path(custom_source).resolve().is_relative_to(_data_root().resolve()):
+                return jsonify({"error": "Chemin non autorisé"}), 403
+        except (OSError, ValueError):
+            return jsonify({"error": "Chemin non autorisé"}), 403
+        scan_path = custom_source
+    else:
         scan_path = str(_data_root() / "Placentas")
 
     source = Path(scan_path)

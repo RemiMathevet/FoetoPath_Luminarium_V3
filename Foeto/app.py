@@ -47,7 +47,7 @@ from pediatrique_bp import pediatrique_bp
 
 # ── Authentification ─────────────────────────────────────────────────────
 import auth_db
-from auth_bp import auth_bp, login_required, check_session_2fa
+from auth_bp import auth_bp, login_required, can_write, check_session_2fa
 
 # ── Audit ────────────────────────────────────────────────────────────────
 import audit
@@ -350,6 +350,7 @@ def hub():
 
 @app.route("/api/dossiers/pre-examen", methods=["POST"])
 @login_required
+@can_write
 def receive_pre_exam():
     """
     Endpoint appelé par le formulaire pré-examen (sendToServer).

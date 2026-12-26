@@ -13,6 +13,7 @@ au premier lancement avec un mot de passe en dur.
 """
 
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -56,7 +57,7 @@ def _verify_password(password: str, stored_hash: str, salt: str) -> bool:
             return False
     else:
         h = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
-        return h == stored_hash
+        return hmac.compare_digest(h, stored_hash)
 
 
 def _needs_rehash(stored_hash: str, salt: str) -> bool:

@@ -31,7 +31,10 @@ def clip():
                           files={"audio": (audio.filename or "clip.webm", audio.read(), audio.mimetype)})
     except requests.RequestException as e:
         return jsonify({"error": f"service de dictée indisponible : {e}"}), 503
-    d = r.json()
+    try:
+        d = r.json()
+    except ValueError:
+        return jsonify({"error": "réponse invalide du service de dictée"}), 502
     if not r.ok:
         return jsonify(d), r.status_code
     return jsonify({"id": d["id"], "texte": d.get("texte_whisper") or "", "etat": d["etat"]})

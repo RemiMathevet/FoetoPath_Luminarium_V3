@@ -6,10 +6,11 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 import db
 from i18n import t
+from utils.file_ops import validate_path_segment
 
 log = logging.getLogger(__name__)
 
@@ -202,8 +203,14 @@ def api_llm_status():
     body = request.get_json(silent=True) or {}
     url_override = (body.get("url") or "").strip()
     if url_override:
+        if session.get("user_role") not in ("admin", "admin_centre"):
+            return jsonify({"error": t('errors.security_admin_only')}), 403
         if not url_override.startswith(("http://", "https://")):
             url_override = "http://" + url_override
+        from urllib.parse import urlparse
+        parsed = urlparse(url_override)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return jsonify({"error": "URL invalide"}), 400
         url_override = url_override.rstrip("/")
         db.set_setting("magos_url", url_override)
         log.info("Magos URL mise à jour → %s", url_override)
@@ -420,7 +427,7 @@ def api_concat_ollama(case_id):
         return jsonify({"error": t('errors.case_not_found')}), 404
 
     dossier = case.get("numero_dossier", "")
-    if not dossier:
+    if not dossier or not validate_path_segment(dossier):
         return jsonify({"error": t('errors.dossier_required')}), 400
 
     body = request.get_json() or {}
@@ -566,6 +573,8 @@ def api_llm_pipeline(case_id):
                                                      template_cr=template_cr)
 
             dossier = case.get("numero_dossier", "")
+            if not validate_path_segment(dossier):
+                return jsonify({"error": t('errors.dossier_required')}), 400
             data_root = db.get_setting("data_root")
             if data_root:
                 base_dir = Path(data_root) / "Foetus" / dossier

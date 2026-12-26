@@ -12,7 +12,7 @@ from config import PHOTO_EXTENSIONS
 from i18n import t
 from utils.file_ops import (
     list_photos_in, validate_photo_path, get_photo_mime,
-    generate_thumbnail, cat_info, photo_label,
+    generate_thumbnail, cat_info, photo_label, clamp_thumbnail_dim,
 )
 
 log = logging.getLogger(__name__)
@@ -72,6 +72,14 @@ def api_photos_list():
 
     if not folder or not os.path.isdir(folder):
         return jsonify({"error": t('errors.not_found')}), 400
+
+    data_root = db.get_setting("data_root")
+    if data_root:
+        try:
+            if not Path(folder).resolve().is_relative_to(Path(data_root).resolve()):
+                return jsonify({"error": t('errors.forbidden')}), 403
+        except (OSError, ValueError):
+            return jsonify({"error": t('errors.forbidden')}), 403
 
     # ── Scanner les fichiers sur disque ──
     files_on_disk = {}  # key (sans préfixe dossier) → photo dict
@@ -174,6 +182,6 @@ def api_photo_thumbnail():
     ok, err = validate_photo_path(path, allowed_dir=db.get_setting("data_root"))
     if not ok:
         return Response(generate_thumbnail("", w=160, h=160), mimetype="image/jpeg")
-    w = int(request.args.get("w", 160))
-    h = int(request.args.get("h", 160))
+    w = clamp_thumbnail_dim(request.args.get("w", 160), default=160)
+    h = clamp_thumbnail_dim(request.args.get("h", 160), default=160)
     return Response(generate_thumbnail(path, w, h), mimetype="image/jpeg")
