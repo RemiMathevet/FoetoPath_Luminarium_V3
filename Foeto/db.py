@@ -477,7 +477,7 @@ def _to_relative_path(abs_path: str | None) -> str | None:
         return abs_path
     root = _get_data_root()
     if root and abs_path.startswith(root):
-        rel = abs_path[len(root):].lstrip("/")
+        rel = abs_path[len(root):].lstrip("/\\")   # Windows : un antislash en tête = racine du disque à la relecture
         return rel if rel else abs_path
     return abs_path
 

@@ -186,3 +186,9 @@ class TestImportJson:
 
     def test_import_nonexistent_file(self, foetus_db_ready):
         assert foetus_db_ready.import_case_from_json("/nonexistent.json") is None
+
+
+def test_chemin_relatif_sous_windows(foetus_db_ready):
+    """« C:\\donnees\\Foetus\\x » ne doit pas devenir « \\Foetus\\x » : les clichés n'étaient plus relus."""
+    foetus_db_ready.set_setting("data_root", "C:\\donnees")
+    assert foetus_db_ready._to_relative_path("C:\\donnees\\Foetus\\25P1234") == "Foetus\\25P1234"
