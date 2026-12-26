@@ -42,10 +42,14 @@ def load() -> dict:
 
 
 def save(config: dict):
-    """Sauvegarde la configuration persistante."""
+    """Sauvegarde la configuration persistante (permissions 0600 : contient flask_secret)."""
     _ensure_dir()
     with open(_CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
+    try:
+        os.chmod(_CONFIG_FILE, 0o600)
+    except OSError:
+        pass
     log.info("Config persistante sauvegardée: %s", _CONFIG_FILE)
 
 

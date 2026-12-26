@@ -12,6 +12,8 @@ Usage:
 
 import argparse
 import csv
+import hmac
+import html
 import io
 import json
 import os
@@ -42,9 +44,11 @@ def _check_credentials(db_path: str, username: str, password: str) -> bool:
     """Verify against hub auth.db (Argon2id, legacy sha256 fallback).
     Cached: a WSI viewer fires many tile requests/s, argon2 must run once per credential."""
     con = db.connect(f"file:{db_path}?mode=ro", uri=True)
-    row = con.execute("SELECT password, salt FROM users WHERE username=? AND active=1",
-                      (username,)).fetchone()
-    con.close()
+    try:
+        row = con.execute("SELECT password, salt FROM users WHERE username=? AND active=1",
+                          (username,)).fetchone()
+    finally:
+        con.close()
     if not row:
         return False
     stored, salt = row
@@ -56,7 +60,16 @@ def _check_credentials(db_path: str, username: str, password: str) -> bool:
         except (VerifyMismatchError, VerificationError, InvalidHashError):
             return False
     import hashlib
-    return hashlib.sha256((salt + password).encode("utf-8")).hexdigest() == stored
+    digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, stored)
+
+
+def _clamp_dim(raw, default: int, lo: int = 16, hi: int = 2048) -> int:
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, val))
 
 
 @app.before_request
@@ -426,7 +439,7 @@ def slide_dzi():
         resp = dz.get_dzi(TILE_FORMAT)
         return Response(resp, mimetype="application/xml")
     except Exception as e:
-        return Response(f"<error>{e}</error>", status=500, mimetype="application/xml")
+        return Response(f"<error>{html.escape(str(e))}</error>", status=500, mimetype="application/xml")
 
 
 @app.route("/api/slide/tile/<int:level>/<int:col>_<int:row>.<fmt>")
@@ -479,8 +492,8 @@ def slide_tile(level: int, col: int, row: int, fmt: str):
 def slide_thumbnail():
     """Generate a thumbnail for the carousel."""
     path = request.args.get("path", "")
-    width = int(request.args.get("w", THUMBNAIL_SIZE[0]))
-    height = int(request.args.get("h", THUMBNAIL_SIZE[1]))
+    width = _clamp_dim(request.args.get("w", THUMBNAIL_SIZE[0]), THUMBNAIL_SIZE[0])
+    height = _clamp_dim(request.args.get("h", THUMBNAIL_SIZE[1]), THUMBNAIL_SIZE[1])
     if not path or not is_slide(path):
         abort(404)
     try:
@@ -578,8 +591,8 @@ def photo_serve():
 def photo_thumbnail():
     """Generate a thumbnail for a photo."""
     path = request.args.get("path", "")
-    width = int(request.args.get("w", 192))
-    height = int(request.args.get("h", 192))
+    width = _clamp_dim(request.args.get("w", 192), 192)
+    height = _clamp_dim(request.args.get("h", 192), 192)
     if not path or not os.path.isfile(path):
         abort(404)
     try:
@@ -824,7 +837,12 @@ def heatmap_load():
     if not slide_path or not variant:
         return jsonify({"error": "Paramètres manquants"}), 400
     slide = Path(slide_path)
-    hm_path = slide.parent / "heatmaps" / f"{slide.stem}__{variant}.json"
+    hm_dir = (slide.parent / "heatmaps").resolve()
+    if "/" in variant or "\\" in variant or ".." in variant:
+        return jsonify({"error": "Variante invalide"}), 400
+    hm_path = (hm_dir / f"{slide.stem}__{variant}.json").resolve()
+    if not hm_path.is_relative_to(hm_dir):
+        return jsonify({"error": "Variante invalide"}), 400
     if not hm_path.is_file():
         return jsonify({"exists": False, "patches": []})
     try:

@@ -45,9 +45,10 @@ from config import (
 from i18n import t
 import audit
 import db as settings_db
-from rate_limiter import login_limiter
+from rate_limiter import LoginRateLimiter, login_limiter
 
 auth_bp = Blueprint("auth", __name__, template_folder="templates")
+totp_limiter = LoginRateLimiter()
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -128,7 +129,39 @@ def _clear_2fa_cookie(response):
 def _is_api_request() -> bool:
     """Détecte si la requête courante est une requête API."""
     return request.path.startswith(("/admin/api/", "/placenta/api/",
-                                    "/divers/api/", "/auth/api/", "/api/"))
+                                    "/pediatrique/api/", "/divers/api/",
+                                    "/dictee/api/", "/auth/api/", "/api/"))
+
+
+def _is_safe_next_url(url: str) -> bool:
+    """Vérifie qu'une URL de redirection post-login reste strictement locale."""
+    if not url or not isinstance(url, str):
+        return False
+    if not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return False
+    parsed = urlparse(url)
+    return not parsed.netloc and not parsed.scheme
+
+
+def _enforce_totp_if_required(is_api: bool):
+    """Vérifie que l'étape 2FA (TOTP ou enrollment) est validée si activée globalement.
+    Retourne None si OK, sinon une réponse 401 JSON ou 302 redirect."""
+    if not _is_totp_globally_required():
+        return None
+    if session.get("totp_required") and not session.get("totp_verified"):
+        if is_api:
+            return jsonify({"error": t('auth.totp_required')}), 401
+        return redirect(url_for("auth.totp_page"))
+    if not session.get("totp_verified") and not session.get("totp_setup_done"):
+        if auth_db.totp_is_enabled(session["user_id"]):
+            if is_api:
+                return jsonify({"error": t('auth.totp_required')}), 401
+            return redirect(url_for("auth.totp_page"))
+        if is_api:
+            return jsonify({"error": t('auth.totp_setup_required')}), 401
+        if request.path != url_for("auth.totp_setup_page"):
+            return redirect(url_for("auth.totp_setup_page"))
+    return None
 
 
 def make_before_request(
@@ -170,6 +203,11 @@ def make_before_request(
                 return redirect(url_for("auth.login_page", next=request.path))
             return None
 
+        # Bloquer tout accès tant que l'étape 2FA n'est pas validée
+        totp_resp = _enforce_totp_if_required(request.path.startswith(api_prefix))
+        if totp_resp is not None:
+            return totp_resp
+
         role = session.get("user_role", "spectator")
 
         if role == "spectator" and _blocked:
@@ -205,22 +243,9 @@ def login_required(f):
             return redirect(url_for("auth.login_page", next=request.path))
 
         # ── Si la 2FA est activée globalement ──
-        if _is_totp_globally_required():
-            # Vérifier que le TOTP a été validé (si activé pour cet utilisateur)
-            if session.get("totp_required") and not session.get("totp_verified"):
-                if _is_api_request():
-                    return jsonify({"error": t('auth.totp_required')}), 401
-                return redirect(url_for("auth.totp_page"))
-
-            # Vérifier que le TOTP est configuré (obligatoire pour tous)
-            if not session.get("totp_required") and not session.get("totp_setup_done"):
-                if auth_db.totp_is_enabled(session["user_id"]):
-                    pass
-                else:
-                    if _is_api_request():
-                        return jsonify({"error": t('auth.totp_setup_required')}), 401
-                    if request.path != url_for("auth.totp_setup_page"):
-                        return redirect(url_for("auth.totp_setup_page"))
+        totp_resp = _enforce_totp_if_required(_is_api_request())
+        if totp_resp is not None:
+            return totp_resp
 
         return f(*args, **kwargs)
     return decorated
@@ -237,11 +262,9 @@ def role_required(*roles):
                 return redirect(url_for("auth.login_page", next=request.path))
 
             # Vérifier 2FA (seulement si activée globalement)
-            if _is_totp_globally_required():
-                if session.get("totp_required") and not session.get("totp_verified"):
-                    if _is_api_request():
-                        return jsonify({"error": t('auth.totp_required')}), 401
-                    return redirect(url_for("auth.totp_page"))
+            totp_resp = _enforce_totp_if_required(_is_api_request())
+            if totp_resp is not None:
+                return totp_resp
 
             user_role = session.get("user_role", "")
             if user_role not in roles:
@@ -259,6 +282,9 @@ def can_write(f):
     def decorated(*args, **kwargs):
         if "user_id" not in session:
             return jsonify({"error": t('errors.unauthorized')}), 401
+        totp_resp = _enforce_totp_if_required(True)
+        if totp_resp is not None:
+            return totp_resp
         role = session.get("user_role", "spectator")
         perms = auth_db.get_permissions(role)
         if not perms.get("can_write_cases"):
@@ -273,6 +299,9 @@ def can_delete(f):
     def decorated(*args, **kwargs):
         if "user_id" not in session:
             return jsonify({"error": t('errors.unauthorized')}), 401
+        totp_resp = _enforce_totp_if_required(True)
+        if totp_resp is not None:
+            return totp_resp
         role = session.get("user_role", "spectator")
         perms = auth_db.get_permissions(role)
         if not perms.get("can_delete_cases"):
@@ -304,6 +333,11 @@ def check_session_2fa():
             return jsonify({"error": t('auth.session_expired')}), 401
         return redirect(url_for("auth.login_page"))
 
+    # ── Vérification 2FA si activée globalement ──
+    totp_resp = _enforce_totp_if_required(_is_api_request())
+    if totp_resp is not None:
+        return totp_resp
+
     # Mettre à jour last_activity (utilisé pour l'audit)
     session["last_activity"] = now
     return None
@@ -325,7 +359,7 @@ def login_submit():
     """Connexion par formulaire ou JSON, avec rate-limiting progressif.
     Étape 1 du 2FA : validation mot de passe uniquement."""
     if request.is_json:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         username = data.get("username", "")
         password = data.get("password", "")
     else:
@@ -369,8 +403,7 @@ def login_submit():
 
     # Conserver le next_url pour après le TOTP
     next_url = request.form.get("next") or request.args.get("next") or "/"
-    parsed = urlparse(next_url)
-    if parsed.netloc or parsed.scheme:
+    if not _is_safe_next_url(next_url):
         next_url = "/"
     session["login_next_url"] = next_url
 
@@ -457,26 +490,40 @@ def totp_verify():
         return redirect(url_for("auth.login_page"))
 
     if request.is_json:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         code = data.get("code", "")
     else:
         code = request.form.get("code", "")
 
     user_id = session["user_id"]
+    client_ip = request.remote_addr or "unknown"
+    rate_key = str(user_id)
+
+    delay = totp_limiter.get_delay(rate_key, client_ip)
+    if delay > 0:
+        wait_msg = t('auth.rate_limited', seconds=math.ceil(delay))
+        if request.is_json:
+            return jsonify({"error": wait_msg, "retry_after": math.ceil(delay)}), 429
+        return render_template("totp_verify.html", error=wait_msg), 429
+
     secret = auth_db.totp_get_secret(user_id)
 
     # Essayer d'abord le code TOTP normal
     if auth_db.totp_verify(secret, code):
+        totp_limiter.record_success(rate_key, client_ip)
         _complete_totp_login()
         if request.is_json:
             resp = make_response(jsonify({"ok": True}))
         else:
             next_url = session.pop("login_next_url", "/")
+            if not _is_safe_next_url(next_url):
+                next_url = "/"
             resp = make_response(redirect(next_url))
         return _set_2fa_cookie(resp, user_id)
 
     # Essayer comme backup code
     if auth_db.totp_verify_backup_code(user_id, code):
+        totp_limiter.record_success(rate_key, client_ip)
         _complete_totp_login()
         audit.log_audit(
             action="totp_backup_used",
@@ -487,10 +534,13 @@ def totp_verify():
             resp = make_response(jsonify({"ok": True, "backup_used": True}))
         else:
             next_url = session.pop("login_next_url", "/")
+            if not _is_safe_next_url(next_url):
+                next_url = "/"
             resp = make_response(redirect(next_url))
         return _set_2fa_cookie(resp, user_id)
 
     # Code invalide
+    totp_limiter.record_failure(rate_key, client_ip)
     audit.log_audit(
         action="totp_failed",
         user_id=user_id,
@@ -552,7 +602,7 @@ def totp_setup_confirm():
         return redirect(url_for("auth.totp_setup_page"))
 
     if request.is_json:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         code = data.get("code", "")
     else:
         code = request.form.get("code", "")

@@ -10,7 +10,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 import db
 from config import PHOTO_EXTENSIONS
-from utils.file_ops import save_keeping_previous
+from utils.file_ops import save_keeping_previous, validate_path_segment, validate_photo_key
 from i18n import t
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,8 @@ def api_pwa_submit():
 
     if not dossier:
         return jsonify({"error": t('errors.dossier_required')}), 400
+    if not validate_path_segment(dossier) or not validate_path_segment(module):
+        return jsonify({"error": t('errors.invalid_json')}), 400
 
     try:
         data = json.loads(json_str)
@@ -92,6 +94,8 @@ def api_pwa_submit():
     for key in request.files:
         if key.startswith("photo_"):
             photo_key = key[6:]
+            if not validate_photo_key(photo_key):
+                continue
             fobj = request.files[key]
             if fobj and fobj.filename:
                 ext = Path(fobj.filename).suffix.lower() or ".jpg"
@@ -104,6 +108,8 @@ def api_pwa_submit():
     for key in request.form:
         if key.startswith("b64_"):
             photo_key = key[4:]
+            if not validate_photo_key(photo_key):
+                continue
             b64_data = request.form[key]
             if "," in b64_data:
                 header, b64_content = b64_data.split(",", 1)
@@ -149,6 +155,8 @@ def api_pwa_load():
 
     if not dossier:
         return jsonify({"error": t('errors.dossier_required')}), 400
+    if not validate_path_segment(dossier) or not validate_path_segment(module):
+        return jsonify({"error": t('errors.invalid_json')}), 400
 
     case = db.get_case_by_numero(dossier)
     if not case:

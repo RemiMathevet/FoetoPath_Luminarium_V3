@@ -1,7 +1,9 @@
 """Blueprint feedback / suggestions (widget ampoule)."""
 
 import os
+import re
 from datetime import datetime
+from pathlib import Path
 
 from flask import Blueprint, jsonify, request, session
 
@@ -49,9 +51,10 @@ def feedback():
     if not data or not data.get("text"):
         return jsonify(ok=False, error="texte requis"), 400
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    name = data.get("name", "Anonyme").replace("/", "-")[:30]
-    typ = data.get("type", "idee")[:20]
-    page = data.get("page", "inconnue").replace("/", "").replace(".html", "")[:40]
+    _clean = lambda s, fallback, limit: re.sub(r"[^A-Za-z0-9._-]", "_", str(s or fallback))[:limit].strip(".") or fallback
+    name = _clean(data.get("name"), "Anonyme", 30)
+    typ = _clean(data.get("type"), "idee", 20)
+    page = _clean(str(data.get("page") or "inconnue").replace(".html", ""), "inconnue", 40)
     user = session.get("username", "?")
     filename = f"{ts}_{page}_{typ}_{name}.txt"
     content = (
@@ -64,6 +67,9 @@ def feedback():
         f"{data['text']}\n"
     )
     os.makedirs(FEEDBACK_DIR, exist_ok=True)
-    with open(os.path.join(FEEDBACK_DIR, filename), "w") as f:
+    target = (Path(FEEDBACK_DIR) / filename).resolve()
+    if not target.is_relative_to(Path(FEEDBACK_DIR).resolve()):
+        return jsonify(ok=False, error="nom de fichier invalide"), 400
+    with open(target, "w", encoding="utf-8") as f:
         f.write(content)
     return jsonify(ok=True)

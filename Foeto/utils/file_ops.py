@@ -164,6 +164,27 @@ def validate_photo_key(key: str) -> bool:
     return bool(key and _SAFE_PHOTO_KEY.match(key) and len(key) <= 128)
 
 
+def validate_path_segment(value: str, max_len: int = 80) -> bool:
+    """Valide un segment de chemin unique (ex: numero_dossier, nom de module).
+    Interdit les séparateurs de répertoire, '..' et octets nuls."""
+    if not value or not isinstance(value, str) or len(value) > max_len:
+        return False
+    if value in (".", "..") or ".." in value:
+        return False
+    if "/" in value or "\\" in value or "\x00" in value:
+        return False
+    return True
+
+
+def clamp_thumbnail_dim(raw, default: int = 160, lo: int = 16, hi: int = 2048) -> int:
+    """Parse et borne une dimension de miniature pour éviter DoS mémoire et crash 500."""
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, val))
+
+
 def validate_photo_path(path: str, allowed_dir: str | None = None) -> tuple[bool, str]:
     """Valide un chemin photo. Retourne (ok, error_message).
 
@@ -177,8 +198,11 @@ def validate_photo_path(path: str, allowed_dir: str | None = None) -> tuple[bool
         return False, "Type non supporté"
     # Protection path traversal
     if allowed_dir:
-        resolved = Path(path).resolve()
-        base = Path(allowed_dir).resolve()
+        try:
+            resolved = Path(path).resolve()
+            base = Path(allowed_dir).resolve()
+        except (OSError, ValueError):
+            return False, "Accès refusé"
         if not resolved.is_relative_to(base):
             return False, "Accès refusé"
     return True, ""

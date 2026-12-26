@@ -223,12 +223,15 @@ body {
 
 <script>
 // Charger info utilisateur
+function _esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 fetch('/auth/api/me').then(r => r.json()).then(u => {
   const bar = document.getElementById('userBar');
   const canManage = u.permissions && u.permissions.can_manage_users;
   bar.innerHTML = `
-    <span class="user-name">${u.display_name || u.username}</span>
-    <span class="user-role role-${u.role}">${u.role}</span>
+    <span class="user-name">${_esc(u.display_name || u.username)}</span>
+    <span class="user-role role-${_esc(u.role)}">${_esc(u.role)}</span>
     ${canManage ? '<a href="/admin/users" data-i18n="nav.users">Utilisateurs</a>' : ''}
     <a href="/auth/logout" data-i18n="nav.logout">Déconnexion</a>
   `;

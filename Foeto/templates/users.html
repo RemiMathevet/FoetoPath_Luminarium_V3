@@ -291,7 +291,7 @@ async function loadMe() {
     if (!r.ok) { window.location = '/auth/login'; return; }
     currentUser = await r.json();
     document.getElementById('userInfo').innerHTML =
-      `<strong>${currentUser.display_name || currentUser.username}</strong> (${currentUser.role})`;
+      `<strong>${esc(currentUser.display_name || currentUser.username)}</strong> (${esc(currentUser.role)})`;
     populateRoleSelects();
   } catch { window.location = '/auth/login'; }
 }
@@ -322,7 +322,7 @@ async function loadUsers() {
       <td style="color:var(--muted);font-size:12px">${u.id}</td>
       <td style="font-weight:600">${esc(u.username)}</td>
       <td>${esc(u.display_name || '')}</td>
-      <td><span class="role-badge role-${u.role}">${u.role}</span></td>
+      <td><span class="role-badge role-${esc(u.role)}">${esc(u.role)}</span></td>
       <td style="color:var(--muted);font-size:13px">${esc(u.created_by || '—')}</td>
       <td style="color:var(--muted);font-size:13px">${u.last_login ? formatDate(u.last_login) : '—'}</td>
       <td>
@@ -332,8 +332,8 @@ async function loadUsers() {
       </td>
       <td class="actions">
         ${canEdit(u) ? `<button class="btn btn-sm" style="background:var(--accent-dim);color:var(--accent)" onclick="openEdit(${u.id})">Modifier</button>` : ''}
-        ${u.totp_enabled && canDelete(u) ? `<button class="btn btn-sm" style="background:var(--warning-dim);color:var(--warning)" onclick="resetTotp(${u.id},'${esc(u.username)}')">Reset 2FA</button>` : ''}
-        ${canDelete(u) ? `<button class="btn btn-sm btn-danger" onclick="deleteUser(${u.id},'${esc(u.username)}')">Supprimer</button>` : ''}
+        ${u.totp_enabled && canDelete(u) ? `<button class="btn btn-sm" style="background:var(--warning-dim);color:var(--warning)" data-uid="${u.id}" data-uname="${esc(u.username)}" onclick="resetTotp(Number(this.dataset.uid), this.dataset.uname)">Reset 2FA</button>` : ''}
+        ${canDelete(u) ? `<button class="btn btn-sm btn-danger" data-uid="${u.id}" data-uname="${esc(u.username)}" onclick="deleteUser(Number(this.dataset.uid), this.dataset.uname)">Supprimer</button>` : ''}
       </td>
     </tr>
   `).join('');
@@ -434,7 +434,9 @@ async function deleteUser(id, username) {
   loadUsers();
 }
 
-function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 
 function formatDate(iso) {
   if (!iso) return '';
