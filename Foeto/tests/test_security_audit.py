@@ -149,7 +149,7 @@ class TestPathTraversal:
         db.set_setting("data_root", str(tmp_path))
 
         r = user_client.post("/admin/api/pwa/submit", data={
-            "dossier": "25P0002",
+            "dossier": "25P1234",
             "module": "macro_frais",
             "json_data": "{}",
             "photo_../../escape": (io.BytesIO(b"\xff\xd8\xff\xd9"), "a.jpg"),
@@ -171,7 +171,7 @@ class TestPathTraversal:
         assert r1.status_code == 400
 
         r2 = user_client.post("/placenta/api/cases/submit", data={
-            "dossier": "25P0100",
+            "dossier": "25P5678",
             "module": "../evil",
             "json_data": "{}",
         })
@@ -179,9 +179,9 @@ class TestPathTraversal:
 
         # Fichier avec traversal dans filename + extension non image dans photo_*
         r3 = user_client.post("/placenta/api/cases/submit", data={
-            "dossier": "25P0100",
+            "dossier": "25P5678",
             "module": "macro_frais",
-            "json_data": json.dumps({"dossier": "25P0100"}),
+            "json_data": json.dumps({"dossier": "25P5678"}),
             "photo_face": (io.BytesIO(b"print(1)"), "evil.py"),
             "photos": (io.BytesIO(b"\xff\xd8\xff\xd9"), "../../../escaped.jpg"),
         }, content_type="multipart/form-data")
@@ -189,7 +189,7 @@ class TestPathTraversal:
         # evil.py ignoré ; escaped.jpg est nettoyé en basename dans photos/ (pas hors dossier)
         assert not (tmp_path / "escaped.jpg").exists()
         assert not (tmp_path / "Placentas" / "escaped.jpg").exists()
-        photos_dir = tmp_path / "Placentas" / "25P0100" / "photos"
+        photos_dir = tmp_path / "Placentas" / "25P5678" / "photos"
         assert not list(photos_dir.glob("*.py"))
 
     def test_import_json_blocks_unconfigured_or_outside_data_root(self, admin_client, tmp_path):
