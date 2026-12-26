@@ -155,7 +155,7 @@ def api_pwa_load():
 
     if not dossier:
         return jsonify({"error": t('errors.dossier_required')}), 400
-    if not validate_path_segment(dossier) or not validate_path_segment(module):
+    if not validate_path_segment(dossier) or (module and not validate_path_segment(module)):
         return jsonify({"error": t('errors.invalid_json')}), 400
 
     case = db.get_case_by_numero(dossier)

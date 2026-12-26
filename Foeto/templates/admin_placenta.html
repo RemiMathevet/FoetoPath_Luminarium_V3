@@ -1018,6 +1018,7 @@ function renderContextePanel(c) {
           <div><div class="field-label">Sexe</div><div class="field-value">${c.sexe || '&mdash;'}</div></div>
           <div><div class="field-label">Masse foetale</div><div class="field-value mono">${c.masse_foetale_g ? c.masse_foetale_g + ' g' : '&mdash;'}</div></div>
           <div><div class="field-label">Indication</div><div class="field-value">${c.indication_terme || '&mdash;'}</div></div>
+          <div><div class="field-label">Apgar 1 / 5 / 10 min</div><div class="field-value mono">${['apgar_1', 'apgar_5', 'apgar_10'].map(k => _v(c.modules?.macro_frais?.data?.foetus?.[k]) === '' ? '&mdash;' : c.modules.macro_frais.data.foetus[k]).join(' / ')}</div></div>
           <div><div class="field-label">Masse paree</div><div class="field-value mono">${c.masse_paree_g ? c.masse_paree_g + ' g' : '&mdash;'}</div></div>
           <div><div class="field-label">Grand axe</div><div class="field-value mono">${c.grand_axe_cm ? c.grand_axe_cm + ' cm' : '&mdash;'}</div></div>
           <div><div class="field-label">Petit axe</div><div class="field-value mono">${c.petit_axe_cm ? c.petit_axe_cm + ' cm' : '&mdash;'}</div></div>

@@ -1,56 +1,58 @@
 var RADIO_CHITTY = null;
 var RADIO_MATURATION = null;
 
-// ── HPO mapping for radio chips & textareas (sourced from Foekinator Bone Dysplasias + hpo_mapping.js) ──
+// ── HPO mapping for radio chips & textareas — codes contrôlés un par un contre hp.obo (2026-09-01) ──
 var RADIO_HPO_MAP = {
     // Chips → HPO (field → { chipValue → {code, term, term_fr} })
     chips: {
         'rad_thorax': {
-            'En tonneau':   {code:'HP:0000774', term:'Narrow chest', term_fr:'Thorax etroit'},
+            'En tonneau':   {code:'HP:0001552', term:'Barrel-shaped chest', term_fr:'Thorax en tonneau'},
             'Etroit':       {code:'HP:0000774', term:'Narrow chest', term_fr:'Thorax etroit'},
             'Asymetrique':  {code:'HP:0001555', term:'Asymmetry of the thorax', term_fr:'Asymetrie thoracique'}
         },
         'rad_vertebres': {
-            'Fentes':                       {code:'HP:0003422', term:'Abnormal vertebral morphology', term_fr:'Anomalie vertebrale'},
+            'Fentes':                       {code:'HP:0008428', term:'Vertebral clefting', term_fr:'Fentes vertebrales'},
             'Hemivertebres':                {code:'HP:0002937', term:'Hemivertebrae', term_fr:'Hemivertebre'},
-            'Anomalie de segmentation':     {code:'HP:0003468', term:'Abnormal vertebral segmentation and fusion', term_fr:'Anomalie segmentation vertebrale'}
+            'Anomalie de segmentation':     {code:'HP:0003422', term:'Vertebral segmentation defect', term_fr:'Anomalie segmentation vertebrale'}
         },
         'rad_aspect_os': {
             'Demineralises':                    {code:'HP:0004349', term:'Decreased bone mineral density', term_fr:'Demineralisation osseuse'},
             'Fractures':                        {code:'HP:0002757', term:'Recurrent fractures', term_fr:'Fractures'},
-            'Bandes claires metaphysaires':     {code:'HP:0003416', term:'Widened metaphyses', term_fr:'Metaphyses evasees'},
+            'Bandes claires metaphysaires':     {code:'HP:0000944', term:'Abnormal metaphysis morphology', term_fr:'Anomalie metaphysaire'},
             'Incurves':                         {code:'HP:0006487', term:'Bowed long bones', term_fr:'Incurvation os longs'}
         }
     },
-    // Textareas → keyword-to-HPO mapping (from Foekinator Bone Dysplasias database)
+    // Textareas → keyword-to-HPO mapping (ne pas reprendre les codes du JSON Foekinator : plusieurs y sont faux)
     textareaKeywords: [
         {kw:['fracture','cassure'],                      code:'HP:0002757', term:'Recurrent fractures', term_fr:'Fractures'},
         {kw:['demineralise','demineralisation','osteopenie'], code:'HP:0004349', term:'Decreased bone mineral density', term_fr:'Demineralisation osseuse'},
         {kw:['incurve','bowing','arque','incurvation'],  code:'HP:0006487', term:'Bowed long bones', term_fr:'Incurvation os longs'},
         {kw:['micromelie','micromele'],                  code:'HP:0002983', term:'Micromelia', term_fr:'Micromelie'},
-        {kw:['rhizomelie','rhizomele'],                  code:'HP:0003026', term:'Rhizomelia', term_fr:'Rhizomelie'},
-        {kw:['polydactylie'],                            code:'HP:0001161', term:'Polydactyly', term_fr:'Polydactylie postaxiale'},
+        {kw:['rhizomelie','rhizomele'],                  code:'HP:0008905', term:'Rhizomelia', term_fr:'Rhizomelie'},
+        {kw:['polydactylie'],                            code:'HP:0010442', term:'Polydactyly', term_fr:'Polydactylie'},
         {kw:['syndactylie'],                             code:'HP:0001159', term:'Syndactyly', term_fr:'Syndactylie'},
         {kw:['brachydactylie'],                          code:'HP:0001156', term:'Brachydactyly', term_fr:'Brachydactylie'},
-        {kw:['craniosynostose','craniostenose'],         code:'HP:0002676', term:'Craniosynostosis', term_fr:'Craniostenose'},
+        {kw:['craniosynostose','craniostenose'],         code:'HP:0001363', term:'Craniosynostosis', term_fr:'Craniostenose'},
         {kw:['platyspondylie'],                          code:'HP:0000926', term:'Platyspondyly', term_fr:'Platyspondylie'},
         {kw:['arthrogrypose'],                           code:'HP:0002804', term:'Arthrogryposis multiplex congenita', term_fr:'Arthrogrypose'},
         {kw:['pied bot','talipes','varus equin'],        code:'HP:0001762', term:'Talipes equinovarus', term_fr:'Pied bot varus equin'},
-        {kw:['aplasie radiale','absence radius','anomalie radiale'], code:'HP:0002973', term:'Abnormal forearm morphology', term_fr:'Anomalie radiale'},
-        {kw:['agenese sacree','agénésie sacrée'],        code:'HP:0002827', term:'Abnormality of sacrum morphology', term_fr:'Defaut ossification sacrum'},
+        {kw:['aplasie radiale','absence radius'],        code:'HP:0003974', term:'Absent radius', term_fr:'Absence de radius'},
+        {kw:['anomalie radiale'],                        code:'HP:0002818', term:'Abnormal morphology of the radius', term_fr:'Anomalie radiale'},
+        {kw:['agenesie sacree','agénésie sacrée'],       code:'HP:0010305', term:'Absence of the sacrum', term_fr:'Absence de sacrum'},
         {kw:['scoliose'],                                code:'HP:0002650', term:'Scoliosis', term_fr:'Scoliose'},
         {kw:['osteosclerose','osteocondensation'],       code:'HP:0011001', term:'Osteosclerosis', term_fr:'Osteosclerose'},
-        {kw:['calcification','punctata','ponctuee'],     code:'HP:0002645', term:'Chondrodysplasia punctata', term_fr:'Calcifications ponctuees'},
-        {kw:['dysostose','dysostosis'],                  code:'HP:0002652', term:'Dysostosis multiplex', term_fr:'Dysostose multiplex'},
-        {kw:['luxation','dislocation'],                  code:'HP:0002999', term:'Congenital joint dislocation', term_fr:'Luxations articulaires congenitales'},
+        {kw:['punctata','ponctuee'],                     code:'HP:0002832', term:'Calcific stippling', term_fr:'Calcifications ponctuees'},
+        {kw:['dysostose multiplex','dysostosis multiplex'], code:'HP:0000943', term:'Dysostosis multiplex', term_fr:'Dysostose multiplex'},
+        {kw:['luxation','dislocation'],                  code:'HP:0001373', term:'Joint dislocation', term_fr:'Luxation articulaire'},
         {kw:['contracture'],                             code:'HP:0001371', term:'Flexion contracture', term_fr:'Contractures articulaires'},
         {kw:['hyperlaxite','hypermobilite'],              code:'HP:0001382', term:'Joint hypermobility', term_fr:'Hyperlaxite articulaire'},
         {kw:['anomalie costale','cotes surnumeraires','cotes absentes'], code:'HP:0000772', term:'Abnormal rib morphology', term_fr:'Anomalie costale'},
-        {kw:['pectus','carinatum'],                      code:'HP:0000767', term:'Pectus carinatum', term_fr:'Pectus carinatum'},
-        {kw:['os wormien'],                              code:'HP:0000689', term:'Wormian bones', term_fr:'Os wormiens'},
-        {kw:['hypoplasie clavicule','clavicule hypoplasique'], code:'HP:0000885', term:'Hypoplastic clavicle', term_fr:'Hypoplasie claviculaire'},
-        {kw:['iliaques petits','os iliaques'],           code:'HP:0003312', term:'Abnormally shaped iliac bones', term_fr:'Os iliaques petits/anormaux'},
-        {kw:['maturation avancee','avance osseuse'],     code:'HP:0005257', term:'Advanced skeletal maturation', term_fr:'Maturation squelettique avancee'}
+        {kw:['carinatum'],                               code:'HP:0000768', term:'Pectus carinatum', term_fr:'Pectus carinatum'},
+        {kw:['excavatum'],                               code:'HP:0000767', term:'Pectus excavatum', term_fr:'Pectus excavatum'},
+        {kw:['os wormien'],                              code:'HP:0002645', term:'Wormian bones', term_fr:'Os wormiens'},
+        {kw:['hypoplasie clavicule','clavicule hypoplasique'], code:'HP:0000894', term:'Short clavicles', term_fr:'Hypoplasie claviculaire'},
+        {kw:['iliaques petits','os iliaques'],           code:'HP:0002867', term:'Abnormal ilium morphology', term_fr:'Os iliaques petits/anormaux'},
+        {kw:['maturation avancee','avance osseuse'],     code:'HP:0005616', term:'Accelerated skeletal maturation', term_fr:'Maturation squelettique avancee'}
     ],
     // Textarea field IDs for keyword scanning
     textareaFields: ['rad_aspect', 'rad_vert_rem', 'rad_os_rem', 'rad_remarques'],

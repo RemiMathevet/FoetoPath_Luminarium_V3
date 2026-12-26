@@ -223,7 +223,7 @@ function updateStatuses() {
   setStatus('maceration', 'done', 'Grade ' + marounScore);
   var gc = genestSelected.size;
   setStatus('genest', gc > 0 ? 'partial' : 'empty', gc + '/14');
-  var pc = Object.keys(photos).length;
+  var pc = Object.keys(photos).filter(function(k) { return k !== 'etiquette'; }).length;
   setStatus('photos', pc > 0 ? (pc >= 4 ? 'done' : 'partial') : 'empty', pc + ' photo' + (pc > 1 ? 's' : ''));
   setStatus('balance', gval('bio_masse') ? 'done' : 'empty', gval('bio_masse') ? gval('bio_masse') + 'g' : 'Vide');
   var calFilled = 0;

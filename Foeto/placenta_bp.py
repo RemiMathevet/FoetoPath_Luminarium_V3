@@ -112,8 +112,8 @@ def _save_pwa_photos(req, case_id: int, dossier: str, module: str,
         nonlocal saved
         pdb.save_photo(
             case_id=case_id, photo_key=photo_key, filename=filename,
-            label=photo_key.replace("_", " ").title(), module=module,
-            file_path=str(filepath),
+            label="Étiquette patient" if photo_key == "etiquette" else photo_key.replace("_", " ").title(),
+            module=module, file_path=str(filepath),
             size_bytes=filepath.stat().st_size if filepath.exists() else 0,
             user=user,
         )
@@ -422,7 +422,7 @@ def api_photos_list():
     categories = {}
 
     # Photos macro frais
-    frais_photos = [p for p in db_photos if p.get("module") == "macro_frais"]
+    frais_photos = [p for p in db_photos if p.get("module") == "macro_frais" and p.get("photo_key") != "etiquette"]
     if frais_photos:
         categories["frais"] = {
             "icon": "&#x1F7E2;",
@@ -441,6 +441,17 @@ def api_photos_list():
             "photos": [{"path": p["file_path"], "label": p.get("label") or p.get("photo_key", ""),
                          "name": p.get("photo_key", ""), "filename": p.get("filename", "")}
                         for p in tranches_photos if p.get("file_path")]
+        }
+
+    # Étiquette patient (nominative) : à part, en dernier
+    etiquettes = [p for p in db_photos if p.get("photo_key") == "etiquette" and p.get("file_path")]
+    if etiquettes:
+        categories["etiquette"] = {
+            "icon": "&#x1F3F7;",
+            "label": "Étiquette patient",
+            "photos": [{"path": p["file_path"], "label": "Étiquette patient",
+                         "name": "etiquette", "filename": p.get("filename", "")}
+                        for p in etiquettes]
         }
 
     # Si pas de photos en DB, scanner le dossier

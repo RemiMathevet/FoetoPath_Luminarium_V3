@@ -109,7 +109,9 @@ def api_photos_list():
             key = entry.get("key", "").lower()
             label = entry.get("label", "")
 
-            if key.startswith("anomal"):
+            if key.endswith("etiquette"):
+                cat = "etiquette"
+            elif key.startswith("anomal"):
                 cat = "anomalie"
             elif key.startswith("extra") or key.startswith("xp_"):
                 cat = f"extra_{context}"
@@ -124,7 +126,7 @@ def api_photos_list():
                 cat = context
 
             photo_file = files_on_disk.get(key)
-            if not photo_file:
+            if not photo_file or (cat == "etiquette" and key in matched_keys):
                 continue
 
             matched_keys.add(key)
@@ -143,10 +145,11 @@ def api_photos_list():
             for cat_data in categories.values()
             for ep in cat_data["photos"]
         ):
-            if "autre" not in categories:
-                categories["autre"] = {"label": "Autres", "icon": "📁", "photos": []}
+            cat = "etiquette" if key.endswith("etiquette") else "autre"
+            label, icon = cat_info(cat)
+            categories.setdefault(cat, {"label": label, "icon": icon, "photos": []})
             p["label"] = photo_label(key)
-            categories["autre"]["photos"].append(p)
+            categories[cat]["photos"].append(p)
 
     total = sum(len(c["photos"]) for c in categories.values())
 
@@ -156,6 +159,8 @@ def api_photos_list():
     for k, v in categories.items():
         if k != "anomalie":
             ordered[k] = v
+    if "etiquette" in ordered:
+        ordered.move_to_end("etiquette")
 
     return jsonify({
         "path": folder,

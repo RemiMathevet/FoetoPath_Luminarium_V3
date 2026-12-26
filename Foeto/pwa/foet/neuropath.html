@@ -533,16 +533,20 @@ function addExtraPhotoNP(cId) {
     var r = new FileReader();
     r.onload = function(ev) {
       var key = 'xp_' + cId + '_' + Date.now();
-      var t = document.createElement('div');
-      t.style.cssText = 'position:relative;border-radius:8px;overflow:hidden;aspect-ratio:1';
-      t.innerHTML = '<img src="' + ev.target.result + '" style="width:100%;height:100%;object-fit:cover"><button onclick="this.parentElement.remove();delete npPhotos[\'' + key + '\']" style="position:absolute;top:3px;right:3px;width:20px;height:20px;background:var(--danger);border:none;border-radius:50%;color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center">x</button>';
-      c.appendChild(t);
+      tuileExtraNP(c, key, ev.target.result);
       npPhotos[key] = { dataUrl: ev.target.result, label: key };
     };
     r.readAsDataURL(f);
     inp.value = '';
   };
   inp.click();
+}
+
+function tuileExtraNP(c, key, src) {
+  var t = document.createElement('div');
+  t.style.cssText = 'position:relative;border-radius:8px;overflow:hidden;aspect-ratio:1';
+  t.innerHTML = '<img src="' + src + '" style="width:100%;height:100%;object-fit:cover"><button onclick="this.parentElement.remove();delete npPhotos[\'' + key + '\']" style="position:absolute;top:3px;right:3px;width:20px;height:20px;background:var(--danger);border:none;border-radius:50%;color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center">x</button>';
+  c.appendChild(t);
 }
 
 // ══════════════════════════════════════════════════════
@@ -731,6 +735,22 @@ function addSlice(hemi) {
   c.appendChild(row);
 }
 
+// Clé d'un cliché de tranche : hémisphère, n° de tranche, rang dans la tranche
+function cleTranche(btn) {
+  var item = findParent(btn, 'slice-item');
+  return 'neuropath_tranche_' + (item.parentElement.id === 'slicesHD' ? 'hd' : 'hg') + '_' +
+    item.querySelector('.slice-num').textContent + '_' +
+    (Array.prototype.indexOf.call(item.querySelectorAll('.slice-photo-btn'), btn) + 1);
+}
+
+function poserTranche(btn, src) {
+  var img = document.createElement('img');
+  img.src = src;
+  btn.textContent = '';
+  btn.appendChild(img);
+  btn.classList.add('has-photo');
+}
+
 function pickSliceP(btn) {
   var inp = gid('photo-file-input');
   if (!inp) return;
@@ -738,10 +758,9 @@ function pickSliceP(btn) {
     var f = e.target.files[0]; if (!f) return;
     var r = new FileReader();
     r.onload = function(ev) {
-      var img = btn.querySelector('img');
-      if (!img) { img = document.createElement('img'); btn.appendChild(img); }
-      img.src = ev.target.result; btn.classList.add('has-photo'); btn.textContent = '';
-      btn.appendChild(img);
+      var key = cleTranche(btn);
+      poserTranche(btn, ev.target.result);
+      npPhotos[key] = { dataUrl: ev.target.result, label: key };
     };
     r.readAsDataURL(f);
     inp.value = '';
@@ -756,6 +775,18 @@ function addSliceP(addBtn) {
   ns.onclick = function() { pickSliceP(this); };
   area.insertBefore(ns, addBtn);
 }
+
+// Puce « Autre » : ouvre le champ texte du même bloc ; un texte déjà saisi reste visible
+function majAutre() {
+  var champs = qsa('[data-role="autre-detail"]');
+  for (var i = 0; i < champs.length; i++) {
+    var puces = champs[i].parentElement.querySelectorAll('.chip.selected');
+    var ouvert = !!champs[i].querySelector('.desc-area').value;
+    for (var j = 0; j < puces.length; j++) if (puces[j].textContent.trim() === 'Autre') ouvert = true;
+    champs[i].classList.toggle('show', ouvert);
+  }
+}
+document.addEventListener('click', majAutre);
 
 // ══════════════════════════════════════════════════════
 // STATUS UPDATES
@@ -1016,7 +1047,7 @@ function saveAndExport() {
 // LOAD EXISTING DATA
 // ══════════════════════════════════════════════════════
 function loadExistingData() {
-  pwaLoadFromHub(dossier, 'neuropath')
+  pwaLoadFromHub(dossier)   // sans module : la réponse porte « modules » (neuropath, et macro frais pour le terme)
     .then(function(res) {
       if (!res.found) {
         var local = pwaLoad('neuropath', dossier);
@@ -1026,6 +1057,7 @@ function loadExistingData() {
       var npData = null;
       var photosList = res.photos_on_disk || [];
       if (res.modules && res.modules.neuropath) npData = res.modules.neuropath.data;
+      else npData = pwaLoad('neuropath', dossier);   // saisie hors ligne, pas encore envoyée
       if (npData) restoreData(npData, photosList);
 
       // Auto-fill SA if not already set
@@ -1083,7 +1115,11 @@ function restoreData(d, photosList) {
   // SA
   if (d.sa) {
     var sel = gid('saSelect');
-    if (sel) { sel.value = d.sa; onSAChange(); }
+    if (sel) {
+      sel.value = d.sa;
+      if (!sel.value) autoFillTerme({ terme_issue: d.sa });   // « 24 » importé → choix « 24-25 »
+      onSAChange();
+    }
   }
 
   // Biometries
@@ -1197,18 +1233,20 @@ function restoreData(d, photosList) {
   }
   restoreSlices('HD', d.tranches_hd);
   restoreSlices('HG', d.tranches_hg);
+  majAutre();
 
   // Recalc
   calcAll();
 
-  // Restore photos from server
-  if (photosList && photosList.length > 0) {
-    for (var i = 0; i < photosList.length; i++) {
-      var p = photosList[i];
-      var url = HUB + '/admin/api/pwa/photo?dossier=' + encodeURIComponent(dossier) + '&key=' + encodeURIComponent(p.key);
-      restorePhotoFromServer(p.key, url);
-    }
-  }
+  // Clichés présents sur le serveur. La clé de la saisie d'abord : le disque la rend en minuscules
+  // et « ccPhotoD » ne retrouverait pas sa case.
+  var disque = (photosList || []).map(function(p) { return p.key; });
+  var saisies = (d.photo_keys || []).filter(function(k) { return disque.indexOf(k.toLowerCase()) >= 0; });
+  var connues = saisies.map(function(k) { return k.toLowerCase(); });
+  saisies.concat(disque.filter(function(k) { return connues.indexOf(k) < 0; })).forEach(function(k) {
+    restorePhotoFromServer(k, HUB + '/admin/api/pwa/photo?dossier=' + encodeURIComponent(dossier) + '&key=' + encodeURIComponent(k));
+  });
+  safeUpdateStatuses();
 }
 
 function restoreMultiChipsInContainer(containerId, values) {
@@ -1224,6 +1262,23 @@ function restoreMultiChipsInContainer(containerId, values) {
 }
 
 function restorePhotoFromServer(key, url) {
+  if (/(^|_)etiquette$/.test(key)) return;   // montrerEtiquette s'en charge
+  var tr = key.match(/^neuropath_tranche_(hd|hg)_(\d{1,2})_(\d{1,2})$/);
+  if (tr) {
+    var hemi = tr[1].toUpperCase();
+    while (sliceN[hemi] < +tr[2]) addSlice(hemi);
+    var item = qsa('#slices' + hemi + ' .slice-item')[tr[2] - 1];
+    while (item.querySelectorAll('.slice-photo-btn').length < +tr[3]) addSliceP(item.querySelector('.btn-add-photo'));
+    poserTranche(item.querySelectorAll('.slice-photo-btn')[tr[3] - 1], url);
+    npPhotos[key] = { dataUrl: null, label: key, serverUrl: url };
+    return;
+  }
+  var xp = key.match(/^xp_(.+)_\d+$/);
+  if (xp && gid(xp[1])) {
+    tuileExtraNP(gid(xp[1]), key, url);
+    npPhotos[key] = { dataUrl: null, label: key, serverUrl: url };
+    return;
+  }
   var slot = qs('[data-key="' + key + '"]');
   if (slot) {
     var img = document.createElement('img');

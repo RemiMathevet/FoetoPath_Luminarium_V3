@@ -1,5 +1,5 @@
 /* FoetoPath PWA — Service Worker */
-const CACHE_NAME = 'foetopath-foet-v10';
+const CACHE_NAME = 'foetopath-foet-v13';
 const ASSETS = [
   '/pwa/foet/',
   '/pwa/foet/index.html',

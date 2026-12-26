@@ -83,13 +83,13 @@ def generate_thumbnail(path: str, w: int = 160, h: int = 160) -> bytes:
     Retourne les bytes JPEG. En cas d'erreur ou fichier introuvable,
     retourne un placeholder gris.
     """
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     if not path or not os.path.isfile(path):
         return _placeholder(w, h)
 
     try:
-        img = Image.open(path)
+        img = ImageOps.exif_transpose(Image.open(path))  # sans quoi la vignette reste couchée
         img.thumbnail((w, h), Image.LANCZOS)
         if img.mode not in ("RGB", "L"):
             img = img.convert("RGB")
@@ -223,6 +223,7 @@ PHOTO_CATEGORIES = {
     "neuropath":      ("Neuropathologie",         "🧠"),
     "extra_neuropath":("Suppl. neuropath",        "📷"),
     "autre":          ("Autres",                  "📁"),
+    "etiquette":      ("Étiquette patient",       "🏷️"),
 }
 
 
@@ -282,6 +283,11 @@ PHOTO_LABELS = {
 
 def photo_label(suffix: str) -> str:
     """Transforme un suffixe de fichier en label lisible."""
+    if suffix.endswith("etiquette"):   # PWA : « etiquette » ; Monolithe : « <module>_etiquette »
+        return "Étiquette patient"
+    tranche = re.fullmatch(r"neuropath_tranche_(hd|hg)_(\d+)_(\d+)", suffix)
+    if tranche:
+        return f"Tranche {tranche[1].upper()} {tranche[2]} ({tranche[3]})"
     for key, label in PHOTO_LABELS.items():
         if suffix.startswith(key):
             return label

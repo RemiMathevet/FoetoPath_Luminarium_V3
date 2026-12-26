@@ -112,6 +112,12 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);font-size:15
 .photo-slot.small{width:100px;height:75px}
 .photo-slot.wide{width:100%;height:auto;aspect-ratio:16/9}
 .photo-slot.has-photo{border-style:solid}
+.photo-slot.etiquette{display:flex}
+.photo-slot.etiquette:not(.has-photo){aspect-ratio:4/1}
+.photo-slot.etiquette.has-photo img{object-fit:contain}
+.etiquette-hint{font-size:.72rem;margin:6px 0 12px}
+.etiquette-hint::after{content:"Photographier l'étiquette : elle certifie le numéro saisi.";color:var(--warning)}
+.has-photo + .etiquette-hint::after{content:"Étiquette au dossier : le numéro saisi est vérifiable.";color:var(--success)}
 .photo-slot.has-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:calc(var(--radius) - 2px)}
 .photo-slot .icon{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.8rem;background:var(--purple-dim);color:var(--purple)}
 .photo-slot .icon.big{width:32px;height:32px;font-size:1.2rem}

@@ -391,3 +391,14 @@ class TestXssAndReliability:
             "audio": (io.BytesIO(b"son"), "clip.webm"),
         })
         assert r.status_code == 502
+
+
+def test_pwa_load_module_facultatif(admin_client, tmp_path):
+    """L'accueil de la PWA fœtus et la page neuropath lisent un dossier sans préciser de module."""
+    import db
+    db.set_setting("data_root", str(tmp_path))
+    admin_client.post("/admin/api/pwa/submit", data={
+        "dossier": "25P1234", "module": "neuropath", "json_data": json.dumps({"sa": "25"})})
+    r = admin_client.get("/admin/api/pwa/load?dossier=25P1234").get_json()
+    assert r["found"] and r["modules"]["neuropath"]["data"]["sa"] == "25"
+    assert admin_client.get("/admin/api/pwa/load?dossier=25P1234&module=../x").status_code == 400

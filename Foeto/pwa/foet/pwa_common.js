@@ -41,6 +41,7 @@ function pwaLoadFromHub(dossier, module) {
   if (module) url += '&module=' + encodeURIComponent(module);
   return fetch(url)
     .then(function(r) { return r.json(); })
+    .then(function(res) { montrerEtiquette(dossier, res.photos_on_disk || []); return res; })
     .catch(function() { return { found: false }; });
 }
 
@@ -64,27 +65,50 @@ function removePhoto(key) {
   if (typeof safeUpdateStatuses === 'function') safeUpdateStatuses();
 }
 
+// ── ÉTIQUETTE PATIENT (modèle Monolithe) ──
+// Elle certifie le numéro saisi. Une seule par dossier, clé « etiquette », commune à tous
+// les modules. Nominative : jamais dans un jeu anonymisé. Absente : on signale, sans bloquer.
+// Son propre champ fichier : neuropath réaffecte onchange sur celui des autres clichés.
+function initEtiquette() {
+  var c = qs('.content');
+  if (c) c.insertAdjacentHTML('afterbegin',
+    '<div class="photo-slot wide etiquette" data-key="etiquette" data-original-label="Étiquette patient" onclick="gid(\'etiquette-file\').click()">' +
+    '<div class="icon">📷</div><div class="label">Étiquette patient</div></div><div class="etiquette-hint"></div>' +
+    '<input type="file" id="etiquette-file" accept="image/*" capture="environment" style="display:none" onchange="lirePhoto(this, qs(\'[data-key=etiquette]\'))">');
+}
+
+function montrerEtiquette(dossier, surDisque) {
+  var slot = qs('[data-key=etiquette]');
+  if (!slot || photos.etiquette) return;
+  var cles = surDisque.map(function(p) { return p.key; }).filter(function(k) { return /(^|_)etiquette$/.test(k); });
+  if (!cles.length) return;
+  var k = cles.indexOf('etiquette') >= 0 ? 'etiquette' : cles[0];   // Monolithe : <module>_etiquette
+  slot.classList.add('has-photo');
+  slot.innerHTML = '<img src="' + HUB + '/admin/api/pwa/photo?dossier=' + encodeURIComponent(dossier) + '&key=' + encodeURIComponent(k) + '" alt="Étiquette patient"><div class="overlay-label">Étiquette patient</div>';
+}
+
 function initPhotoInput() {
+  initEtiquette();
   var fileInput = gid('photo-file-input');
-  if (!fileInput) return;
-  fileInput.addEventListener('change', function(e) {
-    var file = e.target.files[0];
-    if (!file || !currentPhotoSlot) return;
-    var reader = new FileReader();
-    reader.onload = function(ev) {
-      var slot = currentPhotoSlot;
-      var key = slot.getAttribute('data-key');
-      var dataUrl = ev.target.result;
-      var labelEl = slot.querySelector('.label');
-      var label = labelEl ? labelEl.textContent : key;
-      photos[key] = { dataUrl: dataUrl, label: label };
-      slot.classList.add('has-photo');
-      slot.innerHTML = '<img src="' + dataUrl + '"><button class="remove-btn" onclick="event.stopPropagation();removePhoto(\'' + key + '\')">✕</button><div class="overlay-label">' + label + '</div>';
-      if (typeof safeUpdateStatuses === 'function') safeUpdateStatuses();
-    };
-    reader.readAsDataURL(file);
-    fileInput.value = '';
-  });
+  if (fileInput) fileInput.addEventListener('change', function() { lirePhoto(fileInput, currentPhotoSlot); });
+}
+
+function lirePhoto(fileInput, slot) {
+  var file = fileInput.files[0];
+  if (!file || !slot) return;
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var key = slot.getAttribute('data-key');
+    var dataUrl = ev.target.result;
+    var labelEl = slot.querySelector('.label, .overlay-label');   // overlay-label : cliché repris
+    var label = labelEl ? labelEl.textContent : key;
+    photos[key] = { dataUrl: dataUrl, label: label };
+    slot.classList.add('has-photo');
+    slot.innerHTML = '<img src="' + dataUrl + '"><button class="remove-btn" onclick="event.stopPropagation();removePhoto(\'' + key + '\')">✕</button><div class="overlay-label">' + label + '</div>';
+    if (typeof safeUpdateStatuses === 'function') safeUpdateStatuses();
+  };
+  reader.readAsDataURL(file);
+  fileInput.value = '';
 }
 
 function compressImage(dataUrl, maxWidth, quality) {
@@ -152,15 +176,24 @@ function _getPwaUser() {
 _syncPwaUserFromCookie();
 
 function pwaSubmit(dossier, module, data, photosObj) {
-  photosObj = photosObj || photos;
+  photosObj = Object.assign({}, photosObj || photos);
+  if (photos.etiquette) photosObj.etiquette = photos.etiquette;   // neuropath tient ses clichés à part
   // ponytail: collectData() capture une var globale qui peut être stale → on force
   data.dossier = dossier;
-  var fd = new FormData();
-  fd.append('json_data', JSON.stringify(data));
-  fd.append('dossier', dossier);
-  fd.append('module', module);
   var pwaUser = _getPwaUser();
-  if (pwaUser) fd.append('user', pwaUser);
+  // Le hub refuse en bloc une requête de plus de 50 Mo (app.py) : clichés envoyés par lots,
+  // la saisie dans chacun (le serveur réécrit la même).
+  var LOT_MAX = 40e6, lots = [], poids = 0;
+  function nouveauLot() {
+    var fd = new FormData();
+    fd.append('json_data', JSON.stringify(data));
+    fd.append('dossier', dossier);
+    fd.append('module', module);
+    if (pwaUser) fd.append('user', pwaUser);
+    lots.push(fd);
+    poids = 0;
+  }
+  nouveauLot();
 
   var btn = qs('.btn-primary');
   if (btn) { btn.textContent = 'Envoi…'; btn.disabled = true; }
@@ -175,17 +208,29 @@ function pwaSubmit(dossier, module, data, photosObj) {
         try {
           var blob = _dataUrlToBlob(photo.dataUrl);
           var ext = blob.type.indexOf('png') >= 0 ? '.png' : '.jpg';
-          fd.append('photo_' + key, blob, key + ext);
+          if (poids && poids + blob.size > LOT_MAX) nouveauLot();
+          poids += blob.size;
+          lots[lots.length - 1].append('photo_' + key, blob, key + ext);
         } catch(e) {
-          fd.append('b64_' + key, photo.dataUrl);
+          lots[lots.length - 1].append('b64_' + key, photo.dataUrl);
         }
       }
       // photo.serverUrl → déjà sur le serveur, on ne re-upload pas
     })(pk[i]);
   }
 
-  return fetch(HUB + '/admin/api/pwa/submit', { method: 'POST', body: fd })
-    .then(function(r) { return r.json(); })
+  var recues = 0;
+  function envoyer(n) {
+    return fetch(HUB + '/admin/api/pwa/submit', { method: 'POST', body: lots[n] })
+      .then(function(r) { return r.json(); })
+      .then(function(res) {
+        if (res.status !== 'ok') return res;
+        recues += res.photos_saved || 0;
+        res.photos_saved = recues;
+        return n + 1 < lots.length ? envoyer(n + 1) : res;
+      });
+  }
+  return envoyer(0)
     .then(function(res) {
       if (btn) { btn.textContent = 'Enregistrer ✓'; btn.disabled = false; }
       if (res.status === 'ok') {

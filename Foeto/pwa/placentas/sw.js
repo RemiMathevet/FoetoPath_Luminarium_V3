@@ -1,5 +1,5 @@
 // Service Worker — Macro Placenta PWA
-const CACHE_NAME = 'placenta-v9';
+const CACHE_NAME = 'placenta-v11';
 const ASSETS = [
   '/pwa/placentas/',
   '/pwa/placentas/index.html',

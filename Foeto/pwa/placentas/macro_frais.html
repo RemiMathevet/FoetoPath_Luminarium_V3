@@ -94,6 +94,12 @@
   }
   .photo-slot:active { background: var(--surface-hover); }
   .photo-slot.has-photo { border-style: solid; }
+  .photo-slot.etiquette { aspect-ratio: 4/1; }
+  .photo-slot.etiquette.has-photo { aspect-ratio: 16/9; }
+  .photo-slot.etiquette.has-photo img { object-fit: contain; }
+  .etiquette-hint{font-size:.72rem;margin:6px 0 12px}
+  .etiquette-hint::after{content:"Photographier l'étiquette : elle certifie le numéro saisi.";color:var(--warning)}
+  .has-photo + .etiquette-hint::after{content:"Étiquette au dossier : le numéro saisi est vérifiable.";color:var(--success)}
   .photo-slot.has-photo img {
     position: absolute; inset: 0;
     width: 100%; height: 100%;
@@ -290,6 +296,13 @@
 
 <div class="content">
 
+  <!-- ══════ ÉTIQUETTE PATIENT ══════ (certifie le numéro ; nominative : jamais dans un jeu anonymisé) -->
+  <div class="photo-slot etiquette" data-type="etiquette" data-key="etiquette" onclick="capturePhoto(this)">
+    <div class="icon">📷</div>
+    <div class="label">Étiquette patient</div>
+  </div>
+  <div class="etiquette-hint"></div>
+
   <!-- ══════ TERME ══════ -->
   <div class="section">
     <div class="section-title">
@@ -354,6 +367,20 @@
           <input type="text" id="indication_autre_texte" placeholder="Préciser…"
                  style="width:100%;" oninput="saveLocal()">
         </div>
+      </div>
+      <div class="field-row" style="margin-top:10px;">
+          <div class="field">
+            <label>Apgar 1 min</label>
+            <input type="number" id="apgar_1" step="1" min="0" max="10" inputmode="numeric" placeholder="—" oninput="validate()">
+          </div>
+          <div class="field">
+            <label>Apgar 5 min</label>
+            <input type="number" id="apgar_5" step="1" min="0" max="10" inputmode="numeric" placeholder="—" oninput="validate()">
+          </div>
+          <div class="field">
+            <label>Apgar 10 min</label>
+            <input type="number" id="apgar_10" step="1" min="0" max="10" inputmode="numeric" placeholder="—" oninput="validate()">
+          </div>
       </div>
     </div>
   </div>
@@ -615,6 +642,7 @@
 <!-- Toast -->
 <div class="toast" id="toast"></div>
 
+<script src="/static/pwa_sync.js"></script>
 <script>
 // ═══════════ HUB URL ═══════════
 const HUB = window.location.origin;
@@ -684,7 +712,7 @@ fileInput.addEventListener('change', (e) => {
 function removePhoto(slot, key) {
   delete photos[key];
   const type = slot.dataset.type || 'sup';
-  const labelMap = { choriale: 'Plaque choriale', basale: 'Plaque basale' };
+  const labelMap = { choriale: 'Plaque choriale', basale: 'Plaque basale', etiquette: 'Étiquette patient' };
   const label = key.startsWith('extra_') ? `Suppl. ${key.split('_')[1]}` : (labelMap[type] || key);
   slot.classList.remove('has-photo');
   slot.innerHTML = `<div class="icon">📷</div><div class="label">${label}</div>`;
@@ -774,6 +802,11 @@ function getChips(field) {
     .map(c => c.textContent.trim());
 }
 
+function lireApgar(min) {   // 0 est une valeur, pas un vide
+  const v = parseInt(document.getElementById('apgar_' + min).value);
+  return isNaN(v) ? null : v;
+}
+
 function collectData() {
   return {
     dossier: dossier,
@@ -790,7 +823,8 @@ function collectData() {
       indication_terme: getChips('indication_terme')[0] || null,
       indication_autre: getChips('indication_terme')[0] === 'Autre'
         ? (document.getElementById('indication_autre_texte').value.trim() || null)
-        : null
+        : null,
+      apgar_1: lireApgar(1), apgar_5: lireApgar(5), apgar_10: lireApgar(10)
     },
     biometrie: {
       grand_axe_cm: parseFloat(document.getElementById('grand_axe').value) || null,
@@ -851,6 +885,7 @@ function loadLocal() {
     if (data.foetus?.sexe) restoreChip('sexe', data.foetus.sexe);
     if (data.foetus?.indication_terme) { restoreChip('indication_terme', data.foetus.indication_terme); checkIndication(); }
     if (data.foetus?.indication_autre) document.getElementById('indication_autre_texte').value = data.foetus.indication_autre;
+    [1, 5, 10].forEach(m => { document.getElementById('apgar_' + m).value = data.foetus?.['apgar_' + m] ?? ''; });
     if (data.biometrie?.grand_axe_cm) document.getElementById('grand_axe').value = data.biometrie.grand_axe_cm;
     if (data.biometrie?.petit_axe_cm) document.getElementById('petit_axe').value = data.biometrie.petit_axe_cm;
     if (data.biometrie?.epaisseur_cm) document.getElementById('epaisseur').value = data.biometrie.epaisseur_cm;
@@ -1019,7 +1054,6 @@ if ('serviceWorker' in navigator) {
 }
 </script>
 
-<script src="/static/pwa_sync.js"></script>
 <script src="/static/dictee.js" data-module="macro_frais"></script>
 <script src="/static/i18n.js"></script>
 <script>
